@@ -7,6 +7,6 @@ import com.mediasaver.core.model.AppSettings
  */
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
-    val appVersion: String = "1.0.0",
+    val appVersion: String = "1.1.0",
     val userMessage: String? = null
 )

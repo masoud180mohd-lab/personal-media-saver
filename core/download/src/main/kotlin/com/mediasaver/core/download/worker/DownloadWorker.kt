@@ -104,8 +104,10 @@ class DownloadWorker @Inject constructor(
         videoStream: StreamInfo,
         audioStream: StreamInfo? = null,
         subfolder: String? = null,
-        audioMetadata: AudioMetadata? = null
+        audioMetadata: AudioMetadata? = null,
+        maxDownloadSizeBytes: Long = SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES
     ): Result<String> = withContext(Dispatchers.IO) {
+        val effectiveMaxBytes = maxDownloadSizeBytes.coerceIn(1L, SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES)
         val tempFile = tempFileManager.createTempDownloadFile(downloadId)
         val tempVideoFile = if (audioStream != null) tempFileManager.createTempDownloadFile(downloadId, "_vid.tmp") else tempFile
         val tempAudioFile = if (audioStream != null) tempFileManager.createTempDownloadFile(downloadId, "_aud.tmp") else null
@@ -121,10 +123,10 @@ class DownloadWorker @Inject constructor(
             // Explicit transition: QUEUED -> EXTRACTING
             downloadDao.updateStatus(downloadId, "EXTRACTING")
 
-            // Check maximum allowed download limit (2 GB)
+            // Check configured maximum allowed download limit (clamped to hard 2 GB ceiling)
             val estimatedBytes = (videoStream.fileSize ?: 0L) + (audioStream?.fileSize ?: 0L)
-            if (estimatedBytes > SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES) {
-                throw AppError.NetworkError(null, "Media size exceeds maximum allowed limit of 2GB.")
+            if (estimatedBytes > effectiveMaxBytes) {
+                throw fileSizeLimitError(estimatedBytes, effectiveMaxBytes)
             }
 
             // Check storage headroom before streaming
@@ -136,11 +138,25 @@ class DownloadWorker @Inject constructor(
             downloadDao.updateStatus(downloadId, "DOWNLOADING")
 
             // 1. Download primary/video stream
-            val primaryKind = downloadStreamToFile(downloadId, videoStream, tempVideoFile, platform)
+            val primaryKind = downloadStreamToFile(
+                downloadId = downloadId,
+                stream = videoStream,
+                destinationFile = tempVideoFile,
+                platform = platform,
+                maxDownloadSizeBytes = effectiveMaxBytes,
+                priorBytes = 0L
+            )
 
             // 2. If adaptive stream (separate audio track), download audio and mux
             val finalLocalFile = if (audioStream != null && tempAudioFile != null) {
-                downloadStreamToFile(downloadId, audioStream, tempAudioFile, platform)
+                downloadStreamToFile(
+                    downloadId = downloadId,
+                    stream = audioStream,
+                    destinationFile = tempAudioFile,
+                    platform = platform,
+                    maxDownloadSizeBytes = effectiveMaxBytes,
+                    priorBytes = tempVideoFile.length()
+                )
 
                 // Explicit transition: DOWNLOADING -> MUXING
                 downloadDao.updateStatus(downloadId, "MUXING")
@@ -346,17 +362,43 @@ class DownloadWorker @Inject constructor(
         return PartialFileInfo(length = file.length(), headerBytes = header, payload = payload)
     }
 
+    private fun fileSizeLimitError(actualBytes: Long, maxBytes: Long): AppError.FileSizeLimitExceeded {
+        val limitLabel = when {
+            maxBytes >= 1024L * 1024L * 1024L && maxBytes % (1024L * 1024L * 1024L) == 0L ->
+                "${maxBytes / (1024L * 1024L * 1024L)} GB"
+            maxBytes >= 1024L * 1024L ->
+                "${maxBytes / (1024L * 1024L)} MB"
+            else ->
+                "$maxBytes bytes"
+        }
+        return AppError.FileSizeLimitExceeded(
+            actualBytes = actualBytes,
+            maxBytes = maxBytes,
+            userMessage = "Media size exceeds your $limitLabel download limit. You can raise this limit in Settings."
+        )
+    }
+
     private suspend fun downloadStreamToFile(
         downloadId: String,
         stream: StreamInfo,
         destinationFile: File,
-        platform: PlatformId
+        platform: PlatformId,
+        maxDownloadSizeBytes: Long = SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES,
+        priorBytes: Long = 0L
     ): MediaPayload = withContext(Dispatchers.IO) {
+        val effectiveMaxBytes = maxDownloadSizeBytes.coerceIn(1L, SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES)
         val streamUrl = stream.url
         if (platform == PlatformId.YOUTUBE &&
             streamUrl.toHttpUrlOrNull()?.queryParameter("c")?.equals("VISIONOS", ignoreCase = true) == true
         ) {
-            return@withContext downloadChunkedRange(downloadId, stream, destinationFile, platform)
+            return@withContext downloadChunkedRange(
+                downloadId = downloadId,
+                stream = stream,
+                destinationFile = destinationFile,
+                platform = platform,
+                maxDownloadSizeBytes = effectiveMaxBytes,
+                priorBytes = priorBytes
+            )
         }
 
         var partial = inspectExistingPartialFile(destinationFile, stream)
@@ -418,8 +460,8 @@ class DownloadWorker @Inject constructor(
                     val totalFromRange = contentRange?.substringAfter('/')?.trim()?.toLongOrNull()?.takeIf { it > 0L }
                     val remainingLen = body.contentLength().takeIf { it > 0L }
                     totalBytes = totalFromRange ?: remainingLen?.let { existingBytes + it }
-                    if (totalBytes != null && totalBytes > SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES) {
-                        throw AppError.NetworkError(null, "Media file size ($totalBytes bytes) exceeds maximum allowed limit of 2GB.")
+                    if (totalBytes != null && priorBytes + totalBytes > effectiveMaxBytes) {
+                        throw fileSizeLimitError(priorBytes + totalBytes, effectiveMaxBytes)
                     }
                     val neededBytes = remainingLen ?: totalBytes?.let { (it - existingBytes).coerceAtLeast(0L) }
                     if (neededBytes != null && neededBytes > 0L && !tempFileManager.hasAvailableStorage(neededBytes)) {
@@ -435,8 +477,8 @@ class DownloadWorker @Inject constructor(
                     kind = MediaPayload.verify(resp.header("Content-Type"), header, stream)
 
                     totalBytes = body.contentLength().takeIf { it > 0L }
-                    if (totalBytes != null && totalBytes > SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES) {
-                        throw AppError.NetworkError(null, "Media file size ($totalBytes bytes) exceeds maximum allowed limit of 2GB.")
+                    if (totalBytes != null && priorBytes + totalBytes > effectiveMaxBytes) {
+                        throw fileSizeLimitError(priorBytes + totalBytes, effectiveMaxBytes)
                     }
                     if (totalBytes != null && !tempFileManager.hasAvailableStorage(totalBytes)) {
                         throw AppError.StorageFull(totalBytes)
@@ -460,8 +502,8 @@ class DownloadWorker @Inject constructor(
                             coroutineContext.ensureActive() // Instant coroutine cancellation check
 
                             downloadedBytes += bytesRead
-                            if (downloadedBytes > SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES) {
-                                throw AppError.NetworkError(null, "Download stream exceeded maximum allowed limit of 2GB.")
+                            if (priorBytes + downloadedBytes > effectiveMaxBytes) {
+                                throw fileSizeLimitError(priorBytes + downloadedBytes, effectiveMaxBytes)
                             }
 
                             output.write(buffer, 0, bytesRead)
@@ -491,7 +533,14 @@ class DownloadWorker @Inject constructor(
             }
 
             if (fallbackChunked) {
-                return@withContext downloadChunkedRange(downloadId, stream, destinationFile, platform)
+                return@withContext downloadChunkedRange(
+                    downloadId = downloadId,
+                    stream = stream,
+                    destinationFile = destinationFile,
+                    platform = platform,
+                    maxDownloadSizeBytes = effectiveMaxBytes,
+                    priorBytes = priorBytes
+                )
             }
             if (directKind != null) {
                 return@withContext directKind!!
@@ -506,8 +555,11 @@ class DownloadWorker @Inject constructor(
         downloadId: String,
         stream: StreamInfo,
         destinationFile: File,
-        platform: PlatformId
+        platform: PlatformId,
+        maxDownloadSizeBytes: Long = SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES,
+        priorBytes: Long = 0L
     ): MediaPayload = withContext(Dispatchers.IO) {
+        val effectiveMaxBytes = maxDownloadSizeBytes.coerceIn(1L, SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES)
         val chunkSize = 1_048_576L
         val clen = stream.url.toHttpUrlOrNull()?.queryParameter("clen")?.toLongOrNull()?.takeIf { it > 0 }
 
@@ -591,8 +643,8 @@ class DownloadWorker @Inject constructor(
                                 body.contentLength().takeIf { it > 0 } ?: clen
                             }
                             val knownTotal = totalBytes
-                            if (knownTotal != null && knownTotal > SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES) {
-                                throw AppError.NetworkError(null, "Media file size ($knownTotal bytes) exceeds maximum allowed limit of 2GB.")
+                            if (knownTotal != null && priorBytes + knownTotal > effectiveMaxBytes) {
+                                throw fileSizeLimitError(priorBytes + knownTotal, effectiveMaxBytes)
                             }
                             if (knownTotal != null && !tempFileManager.hasAvailableStorage(knownTotal)) {
                                 throw AppError.StorageFull(knownTotal)
@@ -608,8 +660,8 @@ class DownloadWorker @Inject constructor(
                                 coroutineContext.ensureActive()
                                 bytesThisChunk += bytesRead
                                 offset += bytesRead
-                                if (offset > SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES) {
-                                    throw AppError.NetworkError(null, "Download stream exceeded maximum allowed limit of 2GB.")
+                                if (priorBytes + offset > effectiveMaxBytes) {
+                                    throw fileSizeLimitError(priorBytes + offset, effectiveMaxBytes)
                                 }
                                 output.write(buffer, 0, bytesRead)
                                 speedBytesSample += bytesRead

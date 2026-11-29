@@ -96,6 +96,7 @@ fun SettingsScreen(
         onUpdatePreferredQuality = { viewModel.updatePreferredQuality(it) },
         onUpdateMaxConcurrentDownloads = { viewModel.updateMaxConcurrentDownloads(it) },
         onUpdateWifiOnlyDownload = { viewModel.updateWifiOnlyDownload(it) },
+        onUpdateMaxDownloadSizeMb = { viewModel.updateMaxDownloadSizeMb(it) },
         onUpdateLanguageCode = { viewModel.updateLanguageCode(it) },
         onResetToDefaults = { viewModel.resetToDefaults() },
     )
@@ -110,6 +111,7 @@ fun SettingsScreenContent(
     onUpdatePreferredQuality: (String) -> Unit,
     onUpdateMaxConcurrentDownloads: (Int) -> Unit,
     onUpdateWifiOnlyDownload: (Boolean) -> Unit = {},
+    onUpdateMaxDownloadSizeMb: (Int) -> Unit = {},
     onUpdateLanguageCode: (String) -> Unit = {},
     onResetToDefaults: () -> Unit,
 ) {
@@ -223,6 +225,55 @@ fun SettingsScreenContent(
                             )
                         }
                     )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    // Max Download Size Limit
+                    SettingsRow(
+                        icon = Icons.Rounded.Storage,
+                        title = stringResource(UiR.string.settings_max_download_size_title),
+                        subtitle = stringResource(
+                            UiR.string.settings_max_download_size_subtitle,
+                            formatMaxDownloadSize(uiState.settings.maxDownloadSizeMb)
+                        )
+                    )
+
+                    val sizePresets = listOf(
+                        100 to "100 MB",
+                        250 to "250 MB",
+                        500 to "500 MB",
+                        1024 to "1 GB",
+                        2048 to "2 GB"
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        sizePresets.forEach { (sizeMb, label) ->
+                            val isSelected = uiState.settings.maxDownloadSizeMb == sizeMb
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateMaxDownloadSizeMb(sizeMb)
+                                },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                shape = ChipShape,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            )
+                        }
+                    }
                 }
             }
 
@@ -426,6 +477,11 @@ fun SettingsScreenContent(
     }
 }
 
+private fun formatMaxDownloadSize(maxSizeMb: Int): String = when {
+    maxSizeMb >= 1024 && maxSizeMb % 1024 == 0 -> "${maxSizeMb / 1024} GB"
+    else -> "$maxSizeMb MB"
+}
+
 @Composable
 private fun ThemePillOption(
     label: String,
@@ -477,7 +533,7 @@ private fun SettingsScreenDarkPreview() {
                     maxConcurrentDownloads = 3,
                     themeMode = ThemeMode.DARK
                 ),
-                appVersion = "1.0.0"
+                appVersion = "1.1.0"
             ),
             snackbarHostState = remember { SnackbarHostState() },
             onUpdateThemeMode = {},
@@ -499,7 +555,7 @@ private fun SettingsScreenLightPreview() {
                     maxConcurrentDownloads = 2,
                     themeMode = ThemeMode.LIGHT
                 ),
-                appVersion = "1.0.0"
+                appVersion = "1.1.0"
             ),
             snackbarHostState = remember { SnackbarHostState() },
             onUpdateThemeMode = {},

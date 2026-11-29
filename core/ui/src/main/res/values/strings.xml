@@ -106,6 +106,10 @@
     <string name="history_downloaded_media">Downloaded Media</string>
     <string name="history_open_media">Open media</string>
     <string name="history_share_media">Share media</string>
+    <string name="history_storage_summary_title">Saved Storage</string>
+    <string name="history_storage_summary_value">%1$d files • %2$s</string>
+    <string name="history_delete_also_file">Also delete file from device</string>
+    <string name="history_delete_also_file_hint">Permanently removes the saved file from your gallery</string>
 
     <string name="status_title">Statuses</string>
     <string name="status_subtitle">View and save WhatsApp status updates</string>
@@ -150,6 +154,8 @@
     <string name="settings_concurrent_count">Parallel downloads: %1$d</string>
     <string name="settings_wifi_only_title">Wi-Fi Only</string>
     <string name="settings_wifi_only_subtitle">Save mobile data transfers</string>
+    <string name="settings_max_download_size_title">Max Download Size</string>
+    <string name="settings_max_download_size_subtitle">Block downloads larger than %1$s</string>
     <string name="settings_scoped_folders_title">Scoped Gallery Folders</string>
     <string name="settings_scoped_folders_subtitle">Movies/MediaSaver/, Music/MediaSaver/ &amp; Pictures/MediaSaver/</string>
     <string name="settings_storage_management_title">Storage Management</string>
@@ -180,6 +186,7 @@
     <string name="error_network">Network connection failed. Check your connection and try again.</string>
     <string name="error_wifi_only">Wi-Fi only downloads are on. Connect to Wi-Fi or turn this off in Settings.</string>
     <string name="error_storage_full">Storage is full. Free up space and try again.</string>
+    <string name="error_file_size_limit">File exceeds your max download size limit in Settings.</string>
     <string name="error_duplicate_download">This download is already queued or saved.</string>
     <string name="error_extraction_failed">Could not get the media from this link.</string>
     <string name="error_download_failed">Download failed.</string>

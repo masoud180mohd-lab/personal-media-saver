@@ -55,7 +55,7 @@ class SettingsRepositoryImpl @Inject constructor(
                 downloadDirectoryUri = preferences[PreferencesKeys.DOWNLOAD_DIRECTORY_URI],
                 maxConcurrentDownloads = preferences[PreferencesKeys.MAX_CONCURRENT_DOWNLOADS] ?: 3,
                 wifiOnlyDownload = preferences[PreferencesKeys.WIFI_ONLY_DOWNLOAD] ?: false,
-                maxDownloadSizeMb = preferences[PreferencesKeys.MAX_DOWNLOAD_SIZE_MB] ?: 2048,
+                maxDownloadSizeMb = (preferences[PreferencesKeys.MAX_DOWNLOAD_SIZE_MB] ?: 2048).coerceIn(50, 2048),
                 whatsappStatusUri = preferences[PreferencesKeys.WHATSAPP_STATUS_URI],
                 whatsappBusinessStatusUri = preferences[PreferencesKeys.WHATSAPP_BUSINESS_STATUS_URI],
                 saveDownloadHistory = preferences[PreferencesKeys.SAVE_DOWNLOAD_HISTORY] ?: true,
@@ -99,7 +99,7 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun updateMaxDownloadSizeMb(maxSizeMb: Int) {
         dataStore.edit { preferences ->
-            preferences[PreferencesKeys.MAX_DOWNLOAD_SIZE_MB] = maxSizeMb
+            preferences[PreferencesKeys.MAX_DOWNLOAD_SIZE_MB] = maxSizeMb.coerceIn(50, 2048)
         }
     }
 

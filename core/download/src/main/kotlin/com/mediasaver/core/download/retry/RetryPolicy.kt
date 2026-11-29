@@ -44,6 +44,7 @@ class RetryPolicy @Inject constructor() {
             is AppError.MediaNotFound,
             is AppError.ContentRestricted,
             is AppError.StorageFull,
+            is AppError.FileSizeLimitExceeded,
             is AppError.PermissionDenied -> false
 
             is AppError.NetworkError,

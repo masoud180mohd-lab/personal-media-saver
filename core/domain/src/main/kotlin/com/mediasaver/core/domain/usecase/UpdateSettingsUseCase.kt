@@ -26,6 +26,10 @@ class UpdateSettingsUseCase @Inject constructor(
         settingsRepository.updateWifiOnlyDownload(wifiOnly)
     }
 
+    suspend fun updateMaxDownloadSizeMb(maxSizeMb: Int) {
+        settingsRepository.updateMaxDownloadSizeMb(maxSizeMb)
+    }
+
     suspend fun updateDownloadDirectoryUri(uri: String?) {
         settingsRepository.updateDownloadDirectoryUri(uri)
     }

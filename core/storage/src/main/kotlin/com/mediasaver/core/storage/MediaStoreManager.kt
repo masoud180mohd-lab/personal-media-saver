@@ -98,6 +98,30 @@ class MediaStoreManager @Inject constructor(
         context.contentResolver.delete(uri, null, null)
     }
 
+    /**
+     * Deletes a saved media entry from MediaStore (`content://`) or local file storage.
+     * Returns `true` if a file/entry was deleted, `false` if already absent or inaccessible.
+     */
+    suspend fun deleteSavedMedia(filePath: String?): Boolean = withContext(Dispatchers.IO) {
+        val raw = filePath?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext false
+        runCatching {
+            when {
+                raw.startsWith("content://") -> {
+                    context.contentResolver.delete(Uri.parse(raw), null, null) > 0
+                }
+                raw.startsWith("file://") -> {
+                    val path = Uri.parse(raw).path ?: return@runCatching false
+                    val file = File(path)
+                    file.exists() && file.delete()
+                }
+                else -> {
+                    val file = File(raw)
+                    file.exists() && file.delete()
+                }
+            }
+        }.getOrDefault(false)
+    }
+
     private suspend fun save(
         sourceFile: File,
         fileName: String,

@@ -62,6 +62,12 @@ sealed class AppError(
         override val userMessage: String = "Insufficient storage space available on the device."
     ) : AppError(userMessage)
 
+    data class FileSizeLimitExceeded(
+        val actualBytes: Long,
+        val maxBytes: Long,
+        override val userMessage: String = "Media size exceeds your ${maxBytes / (1024L * 1024L)} MB download limit. You can raise this limit in Settings."
+    ) : AppError(userMessage)
+
     data class PermissionDenied(
         val permission: String,
         override val userMessage: String = "Required storage or folder access was denied ($permission)."

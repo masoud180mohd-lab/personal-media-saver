@@ -129,4 +129,26 @@ class StatusBrowserUiTest {
         composeTestRule.onNodeWithText("Business").performClick()
         assertEquals(true, businessSelected)
     }
+
+    @Test
+    fun `hides Personal and Business switcher when showBusinessSwitcher is false`() {
+        composeTestRule.setContent {
+            StatusBrowserScreenContent(
+                uiState = StatusUiState(
+                    isPermissionGranted = true,
+                    statuses = sampleStatuses
+                ),
+                snackbarHostState = SnackbarHostState(),
+                showBusinessSwitcher = false,
+                onGrantAccess = {},
+                onRefresh = {},
+                onSaveStatus = {},
+                onSetFilter = {}
+            )
+        }
+
+        composeTestRule.onNodeWithText("Personal").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Business").assertDoesNotExist()
+        composeTestRule.onNodeWithText("3 statuses").assertIsDisplayed()
+    }
 }

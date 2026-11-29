@@ -22,6 +22,10 @@ interface DownloadRepository {
     suspend fun retry(downloadId: String)
     suspend fun retryAllFailed()
     suspend fun delete(downloadId: String)
+    suspend fun delete(downloadId: String, deleteFile: Boolean): Boolean {
+        delete(downloadId)
+        return false
+    }
     suspend fun clearHistory()
     fun observeProgress(): Flow<DownloadProgressInfo>
 }

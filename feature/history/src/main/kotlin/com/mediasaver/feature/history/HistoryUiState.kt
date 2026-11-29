@@ -10,5 +10,14 @@ data class HistoryUiState(
     val isLoading: Boolean = false,
     val showClearAllDialog: Boolean = false,
     val itemPendingDelete: DownloadTask? = null,
+    val deleteFileFromDevice: Boolean = false,
     val userMessage: String? = null
-)
+) {
+    val totalItemCount: Int
+        get() = completedItems.size
+
+    val totalStorageBytes: Long
+        get() = completedItems.sumOf {
+            it.totalBytes?.takeIf { bytes -> bytes > 0L } ?: it.downloadedBytes.coerceAtLeast(0L)
+        }
+}

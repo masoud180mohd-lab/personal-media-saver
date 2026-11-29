@@ -81,6 +81,9 @@ class DownloadQueueManager(
     @Volatile
     var wifiOnlyDownload: Boolean = false
 
+    @Volatile
+    var maxDownloadSizeMb: Int = 2048
+
     private var recovered = false
     private val duplicates = com.mediasaver.core.download.duplicate.DuplicateDetector(downloadDao)
 
@@ -92,6 +95,7 @@ class DownloadQueueManager(
                     val previousWifiOnly = wifiOnlyDownload
                     maxConcurrentDownloads = appSettings.maxConcurrentDownloads.coerceIn(1, 5)
                     wifiOnlyDownload = appSettings.wifiOnlyDownload
+                    maxDownloadSizeMb = appSettings.maxDownloadSizeMb.coerceIn(50, 2048)
                     if (maxConcurrentDownloads > previousLimit || (previousWifiOnly && !wifiOnlyDownload)) {
                         processNextInQueue()
                     }
@@ -104,6 +108,7 @@ class DownloadQueueManager(
         val current = settingsRepository?.getSettings() ?: return
         maxConcurrentDownloads = current.maxConcurrentDownloads.coerceIn(1, 5)
         wifiOnlyDownload = current.wifiOnlyDownload
+        maxDownloadSizeMb = current.maxDownloadSizeMb.coerceIn(50, 2048)
     }
 
     private suspend fun ensureNetworkAllowed() {
@@ -443,6 +448,8 @@ class DownloadQueueManager(
 
                     val job = queueScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                         try {
+                            val maxBytes = (maxDownloadSizeMb.toLong() * 1024L * 1024L)
+                                .coerceAtMost(com.mediasaver.core.common.SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES)
                             val result = downloadWorker.executeDownload(
                                 downloadId = downloadId,
                                 targetFileName = targetFileName,
@@ -450,7 +457,8 @@ class DownloadQueueManager(
                                 videoStream = videoStream,
                                 audioStream = audioStream,
                                 subfolder = meta.subfolder,
-                                audioMetadata = audioMetadata
+                                audioMetadata = audioMetadata,
+                                maxDownloadSizeBytes = maxBytes
                             )
                             if (result.isFailure) {
                                 val error = result.exceptionOrNull() ?: Exception("Download failed")

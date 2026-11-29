@@ -9,7 +9,7 @@ import javax.inject.Inject
 class DeleteDownloadUseCase @Inject constructor(
     private val downloadRepository: DownloadRepository
 ) {
-    suspend operator fun invoke(downloadId: String) {
-        downloadRepository.delete(downloadId)
+    suspend operator fun invoke(downloadId: String, deleteFile: Boolean = false): Boolean {
+        return downloadRepository.delete(downloadId, deleteFile)
     }
 }

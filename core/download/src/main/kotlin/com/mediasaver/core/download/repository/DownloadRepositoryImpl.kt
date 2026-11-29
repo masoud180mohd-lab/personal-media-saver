@@ -10,17 +10,46 @@ import com.mediasaver.core.model.DownloadStatus
 import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.PlatformId
 import com.mediasaver.core.model.StreamInfo
+import com.mediasaver.core.storage.MediaStoreManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class DownloadRepositoryImpl @Inject constructor(
+class DownloadRepositoryImpl private constructor(
     private val downloadQueueManager: DownloadQueueManager,
     private val downloadDao: DownloadDao,
-    private val downloadWorker: DownloadWorker
+    private val downloadWorker: DownloadWorker,
+    private val mediaStoreManager: MediaStoreManager?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit
 ) : DownloadRepository {
+
+    @Inject
+    constructor(
+        downloadQueueManager: DownloadQueueManager,
+        downloadDao: DownloadDao,
+        downloadWorker: DownloadWorker,
+        mediaStoreManager: MediaStoreManager
+    ) : this(
+        downloadQueueManager = downloadQueueManager,
+        downloadDao = downloadDao,
+        downloadWorker = downloadWorker,
+        mediaStoreManager = mediaStoreManager,
+        marker = Unit
+    )
+
+    constructor(
+        downloadQueueManager: DownloadQueueManager,
+        downloadDao: DownloadDao,
+        downloadWorker: DownloadWorker
+    ) : this(
+        downloadQueueManager = downloadQueueManager,
+        downloadDao = downloadDao,
+        downloadWorker = downloadWorker,
+        mediaStoreManager = null,
+        marker = Unit
+    )
 
     override fun getActiveDownloads(): Flow<List<DownloadTask>> {
         return downloadQueueManager.activeTasksFlow
@@ -79,6 +108,13 @@ class DownloadRepositoryImpl @Inject constructor(
 
     override suspend fun delete(downloadId: String) {
         downloadQueueManager.delete(downloadId)
+    }
+
+    override suspend fun delete(downloadId: String, deleteFile: Boolean): Boolean {
+        val filePath = if (deleteFile) downloadDao.getById(downloadId)?.filePath else null
+        downloadQueueManager.delete(downloadId)
+        if (!deleteFile || filePath.isNullOrBlank()) return false
+        return mediaStoreManager?.deleteSavedMedia(filePath) ?: false
     }
 
     override suspend fun clearHistory() {

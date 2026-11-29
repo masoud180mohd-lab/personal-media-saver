@@ -106,6 +106,10 @@
     <string name="history_downloaded_media">Media iliyopakuliwa</string>
     <string name="history_open_media">Fungua media</string>
     <string name="history_share_media">Shiriki media</string>
+    <string name="history_storage_summary_title">Hifadhi Iliyotumika</string>
+    <string name="history_storage_summary_value">Faili %1$d • %2$s</string>
+    <string name="history_delete_also_file">Futa pia faili kwenye simu</string>
+    <string name="history_delete_also_file_hint">Itaondoa faili kabisa kutoka kwenye galeria yako</string>
 
     <string name="status_title">Status za WhatsApp</string>
     <string name="status_subtitle">Tazama na uhifadhi status za WhatsApp</string>
@@ -150,6 +154,8 @@
     <string name="settings_concurrent_count">Faili %1$d kwa pamoja</string>
     <string name="settings_wifi_only_title">Pakua kwa Wi-Fi pekee</string>
     <string name="settings_wifi_only_subtitle">Okoa bando la mtandao wa simu</string>
+    <string name="settings_max_download_size_title">Kikomo cha Ukubwa wa Faili</string>
+    <string name="settings_max_download_size_subtitle">Zuia upakuaji unaozidi %1$s</string>
     <string name="settings_scoped_folders_title">Folda za galeria</string>
     <string name="settings_scoped_folders_subtitle">Movies/MediaSaver/, Music/MediaSaver/ na Pictures/MediaSaver/</string>
     <string name="settings_storage_management_title">Usimamizi wa hifadhi</string>
@@ -180,6 +186,7 @@
     <string name="error_network">Imeshindikana kuunganisha kwenye mtandao. Angalia muunganisho wako, kisha ujaribu tena.</string>
     <string name="error_wifi_only">Umechagua kupakua kwa Wi-Fi pekee. Unganisha kifaa kwenye Wi-Fi au uzime chaguo hili kwenye Mipangilio.</string>
     <string name="error_storage_full">Hifadhi imejaa. Ongeza nafasi kwa kuondoa faili usizohitaji, kisha ujaribu tena.</string>
+    <string name="error_file_size_limit">Faili inazidi kikomo cha ukubwa uliochagua kwenye Mipangilio.</string>
     <string name="error_duplicate_download">Faili hii tayari iko kwenye foleni au imehifadhiwa.</string>
     <string name="error_extraction_failed">Imeshindikana kupata media kutoka kwenye kiungo hiki.</string>
     <string name="error_download_failed">Imeshindikana kupakua faili.</string>

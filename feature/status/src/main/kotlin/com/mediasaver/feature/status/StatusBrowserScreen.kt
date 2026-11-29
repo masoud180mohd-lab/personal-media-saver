@@ -2,6 +2,7 @@ package com.mediasaver.feature.status
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
@@ -90,6 +91,17 @@ fun StatusBrowserScreen(
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val isPersonalInstalled = remember(context) { isPackageInstalled(context, "com.whatsapp") }
+    val isBusinessInstalled = remember(context) { isPackageInstalled(context, "com.whatsapp.w4b") }
+    val showBusinessSwitcher = isPersonalInstalled && isBusinessInstalled
+
+    LaunchedEffect(isPersonalInstalled, isBusinessInstalled) {
+        if (!isPersonalInstalled && isBusinessInstalled && !uiState.isBusinessWhatsApp) {
+            viewModel.toggleBusinessWhatsApp(true)
+        } else if (!isBusinessInstalled && uiState.isBusinessWhatsApp) {
+            viewModel.toggleBusinessWhatsApp(false)
+        }
+    }
 
     // SAF Directory picker launcher
     val safLauncher = rememberLauncherForActivityResult(
@@ -122,6 +134,7 @@ fun StatusBrowserScreen(
         modifier = modifier,
         uiState = uiState,
         snackbarHostState = snackbarHostState,
+        showBusinessSwitcher = showBusinessSwitcher,
         onGrantAccess = {
             val targetPath = when {
                 uiState.isBusinessWhatsApp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
@@ -154,6 +167,7 @@ fun StatusBrowserScreenContent(
     modifier: Modifier = Modifier,
     uiState: StatusUiState,
     snackbarHostState: SnackbarHostState,
+    showBusinessSwitcher: Boolean = true,
     onGrantAccess: () -> Unit,
     onRefresh: () -> Unit,
     onSaveStatus: (WhatsAppStatus) -> Unit,
@@ -235,49 +249,51 @@ fun StatusBrowserScreenContent(
                 }
             }
 
-            // Personal / Business switcher
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = !uiState.isBusinessWhatsApp,
-                    onClick = {
-                        if (uiState.isBusinessWhatsApp) {
-                            selectedStatusIds = emptySet()
-                            isSelectionMode = false
-                            previewStatusId = null
-                            onToggleBusiness(false)
-                        }
-                    },
-                    label = { Text(stringResource(UiR.string.status_personal)) },
-                    shape = ChipShape,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+            // Personal / Business switcher (shown only when both apps are installed)
+            if (showBusinessSwitcher) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = !uiState.isBusinessWhatsApp,
+                        onClick = {
+                            if (uiState.isBusinessWhatsApp) {
+                                selectedStatusIds = emptySet()
+                                isSelectionMode = false
+                                previewStatusId = null
+                                onToggleBusiness(false)
+                            }
+                        },
+                        label = { Text(stringResource(UiR.string.status_personal)) },
+                        shape = ChipShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     )
-                )
-                FilterChip(
-                    selected = uiState.isBusinessWhatsApp,
-                    onClick = {
-                        if (!uiState.isBusinessWhatsApp) {
-                            selectedStatusIds = emptySet()
-                            isSelectionMode = false
-                            previewStatusId = null
-                            onToggleBusiness(true)
-                        }
-                    },
-                    label = { Text(stringResource(UiR.string.status_business)) },
-                    shape = ChipShape,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    FilterChip(
+                        selected = uiState.isBusinessWhatsApp,
+                        onClick = {
+                            if (!uiState.isBusinessWhatsApp) {
+                                selectedStatusIds = emptySet()
+                                isSelectionMode = false
+                                previewStatusId = null
+                                onToggleBusiness(true)
+                            }
+                        },
+                        label = { Text(stringResource(UiR.string.status_business)) },
+                        shape = ChipShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     )
-                )
+                }
             }
 
             if (!uiState.isPermissionGranted) {
@@ -650,6 +666,22 @@ fun StatusBrowserScreenContent(
             onShareStatus = { status -> shareStatusMedia(context, status) },
             onDismiss = { previewStatusId = null }
         )
+    }
+}
+
+internal fun isPackageInstalled(context: Context, packageName: String): Boolean {
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(packageName, 0)
+        }
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    } catch (_: Exception) {
+        false
     }
 }
 

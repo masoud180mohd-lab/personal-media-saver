@@ -25,19 +25,22 @@ class HistoryViewModel @Inject constructor(
 
     private val _showClearAllDialog = MutableStateFlow(false)
     private val _itemPendingDelete = MutableStateFlow<DownloadTask?>(null)
+    private val _deleteFileFromDevice = MutableStateFlow(false)
     private val _userMessage = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<HistoryUiState> = combine(
         getDownloadHistoryUseCase(),
         _showClearAllDialog,
         _itemPendingDelete,
+        _deleteFileFromDevice,
         _userMessage
-    ) { historyItems, showClearAll, pendingDelete, message ->
+    ) { historyItems, showClearAll, pendingDelete, deleteFile, message ->
         HistoryUiState(
             completedItems = historyItems,
             isLoading = false,
             showClearAllDialog = showClearAll,
             itemPendingDelete = pendingDelete,
+            deleteFileFromDevice = deleteFile,
             userMessage = message
         )
     }.stateIn(
@@ -47,16 +50,27 @@ class HistoryViewModel @Inject constructor(
     )
 
     fun requestDeleteItem(task: DownloadTask?) {
+        _deleteFileFromDevice.value = false
         _itemPendingDelete.value = task
+    }
+
+    fun setDeleteFileFromDevice(deleteFile: Boolean) {
+        _deleteFileFromDevice.value = deleteFile
     }
 
     fun confirmDeleteItem() {
         val item = _itemPendingDelete.value ?: return
+        val shouldDeleteFile = _deleteFileFromDevice.value
         viewModelScope.launch {
             try {
-                deleteDownloadUseCase(item.id)
+                val fileDeleted = deleteDownloadUseCase(item.id, deleteFile = shouldDeleteFile)
                 _itemPendingDelete.value = null
-                _userMessage.value = "Item removed from history"
+                _deleteFileFromDevice.value = false
+                _userMessage.value = when {
+                    shouldDeleteFile && fileDeleted -> "Deleted from history and device"
+                    shouldDeleteFile -> "Removed from history (file already missing or protected)"
+                    else -> "Item removed from history"
+                }
             } catch (e: Exception) {
                 _userMessage.value = "Failed to remove item: ${e.localizedMessage}"
             }

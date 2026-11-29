@@ -134,6 +134,86 @@ class HistoryUiTest {
     }
 
     @Test
+    fun `HistoryScreenContent displays storage usage summary for completed items`() {
+        val tasks = listOf(
+            DownloadTask(
+                id = "t1",
+                url = "https://youtube.com/watch?v=1",
+                platform = PlatformId.YOUTUBE,
+                mediaId = "1",
+                title = "Clip One",
+                status = DownloadStatus.COMPLETED,
+                totalBytes = 2L * 1024L * 1024L
+            ),
+            DownloadTask(
+                id = "t2",
+                url = "https://tiktok.com/@a/video/2",
+                platform = PlatformId.TIKTOK,
+                mediaId = "2",
+                title = "Clip Two",
+                status = DownloadStatus.COMPLETED,
+                downloadedBytes = 3L * 1024L * 1024L
+            )
+        )
+
+        composeTestRule.setContent {
+            HistoryScreenContent(
+                uiState = HistoryUiState(completedItems = tasks),
+                snackbarHostState = SnackbarHostState(),
+                onClearAll = {},
+                onOpenMedia = {},
+                onShareMedia = {},
+                onDeleteMedia = {},
+                onConfirmDelete = {},
+                onCancelDelete = {},
+                onConfirmClearAll = {},
+                onCancelClearAll = {}
+            )
+        }
+
+        composeTestRule.onNodeWithText("Saved Storage").assertIsDisplayed()
+        composeTestRule.onNodeWithText("2 files • 5.0 MB").assertIsDisplayed()
+    }
+
+    @Test
+    fun `HistoryScreenContent shows delete file checkbox when pending delete has filePath`() {
+        val pendingTask = DownloadTask(
+            id = "del_1",
+            url = "https://youtube.com/watch?v=del1",
+            platform = PlatformId.YOUTUBE,
+            mediaId = "del1",
+            title = "Delete Candidate",
+            status = DownloadStatus.COMPLETED,
+            filePath = "content://media/external_primary/video/media/99"
+        )
+        var toggledValue: Boolean? = null
+
+        composeTestRule.setContent {
+            HistoryScreenContent(
+                uiState = HistoryUiState(
+                    completedItems = listOf(pendingTask),
+                    itemPendingDelete = pendingTask,
+                    deleteFileFromDevice = false
+                ),
+                snackbarHostState = SnackbarHostState(),
+                onClearAll = {},
+                onOpenMedia = {},
+                onShareMedia = {},
+                onDeleteMedia = {},
+                onToggleDeleteFileFromDevice = { toggledValue = it },
+                onConfirmDelete = {},
+                onCancelDelete = {},
+                onConfirmClearAll = {},
+                onCancelClearAll = {}
+            )
+        }
+
+        composeTestRule.onNodeWithText("Also delete file from device").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Also delete file from device").performClick()
+        assertEquals(true, toggledValue)
+    }
+
+    @Test
     fun `resolveMediaMimeType infers image and audio types when mimeType is null`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val baseTask = DownloadTask(

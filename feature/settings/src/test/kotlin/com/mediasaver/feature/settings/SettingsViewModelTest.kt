@@ -6,44 +6,66 @@ import com.mediasaver.core.domain.usecase.UpdateSettingsUseCase
 import com.mediasaver.core.model.AppSettings
 import com.mediasaver.core.model.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SettingsViewModelTest {
 
+    private fun fakeRepo(stateFlow: MutableStateFlow<AppSettings>) = object : SettingsRepository {
+        override val settings = stateFlow
+        override suspend fun getSettings() = stateFlow.value
+        override suspend fun updatePreferredQuality(quality: String) {}
+        override suspend fun updateDownloadDirectoryUri(uri: String?) {}
+        override suspend fun updateMaxConcurrentDownloads(limit: Int) {}
+        override suspend fun updateWifiOnlyDownload(wifiOnly: Boolean) {}
+        override suspend fun updateMaxDownloadSizeMb(maxSizeMb: Int) {
+            stateFlow.value = stateFlow.value.copy(maxDownloadSizeMb = maxSizeMb.coerceIn(50, 2048))
+        }
+        override suspend fun updateWhatsAppStatusUri(uri: String?) {}
+        override suspend fun updateWhatsAppBusinessStatusUri(uri: String?) {}
+        override suspend fun updateSaveDownloadHistory(enabled: Boolean) {}
+        override suspend fun updateAutoDeleteTempFiles(enabled: Boolean) {}
+        override suspend fun updateThemeMode(themeMode: ThemeMode) {}
+        override suspend fun updateLanguageCode(languageCode: String) {
+            stateFlow.value = stateFlow.value.copy(languageCode = languageCode.trim().lowercase())
+        }
+        override suspend fun resetToDefaults() {
+            stateFlow.value = AppSettings()
+        }
+    }
+
     @Test
     fun `updateLanguageCode persists selected locale code through SettingsRepository`() = runBlocking {
         val stateFlow = MutableStateFlow(AppSettings())
-        val fakeRepo = object : SettingsRepository {
-            override val settings = stateFlow
-            override suspend fun getSettings() = stateFlow.value
-            override suspend fun updatePreferredQuality(quality: String) {}
-            override suspend fun updateDownloadDirectoryUri(uri: String?) {}
-            override suspend fun updateMaxConcurrentDownloads(limit: Int) {}
-            override suspend fun updateWifiOnlyDownload(wifiOnly: Boolean) {}
-            override suspend fun updateMaxDownloadSizeMb(maxSizeMb: Int) {}
-            override suspend fun updateWhatsAppStatusUri(uri: String?) {}
-            override suspend fun updateWhatsAppBusinessStatusUri(uri: String?) {}
-            override suspend fun updateSaveDownloadHistory(enabled: Boolean) {}
-            override suspend fun updateAutoDeleteTempFiles(enabled: Boolean) {}
-            override suspend fun updateThemeMode(themeMode: ThemeMode) {}
-            override suspend fun updateLanguageCode(languageCode: String) {
-                stateFlow.value = stateFlow.value.copy(languageCode = languageCode.trim().lowercase())
-            }
-            override suspend fun resetToDefaults() {
-                stateFlow.value = AppSettings()
-            }
-        }
+        val fakeRepo = fakeRepo(stateFlow)
 
         val useCase = UpdateSettingsUseCase(fakeRepo)
         useCase.updateLanguageCode("sw")
-        assertEquals("sw", GetSettingsUseCase(fakeRepo).let { fakeRepo.getSettings().languageCode })
+        assertEquals("sw", GetSettingsUseCase(fakeRepo)().first().languageCode)
 
         useCase.updateLanguageCode("EN")
         assertEquals("en", fakeRepo.getSettings().languageCode)
 
         useCase.resetToDefaults()
         assertEquals("", fakeRepo.getSettings().languageCode)
+    }
+
+    @Test
+    fun `updateMaxDownloadSizeMb persists and clamps limit through SettingsRepository and UseCase`() = runBlocking {
+        val stateFlow = MutableStateFlow(AppSettings())
+        val repo = fakeRepo(stateFlow)
+        val updateUseCase = UpdateSettingsUseCase(repo)
+        val getUseCase = GetSettingsUseCase(repo)
+
+        updateUseCase.updateMaxDownloadSizeMb(500)
+        assertEquals(500, getUseCase().first().maxDownloadSizeMb)
+
+        updateUseCase.updateMaxDownloadSizeMb(10)
+        assertEquals(50, getUseCase().first().maxDownloadSizeMb)
+
+        updateUseCase.updateMaxDownloadSizeMb(4096)
+        assertEquals(2048, getUseCase().first().maxDownloadSizeMb)
     }
 }

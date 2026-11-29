@@ -76,6 +76,16 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun updateMaxDownloadSizeMb(maxSizeMb: Int) {
+        viewModelScope.launch {
+            try {
+                updateSettingsUseCase.updateMaxDownloadSizeMb(maxSizeMb)
+            } catch (e: Exception) {
+                _userMessage.value = "Failed to update max download size: ${e.localizedMessage}"
+            }
+        }
+    }
+
     fun updateLanguageCode(languageCode: String) {
         viewModelScope.launch {
             try {

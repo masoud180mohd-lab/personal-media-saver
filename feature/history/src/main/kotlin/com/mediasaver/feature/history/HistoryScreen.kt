@@ -3,6 +3,9 @@ package com.mediasaver.feature.history
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +27,9 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -35,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -123,6 +129,7 @@ fun HistoryScreen(
         },
         onShareMedia = { shareMedia(context, it) },
         onDeleteMedia = { viewModel.requestDeleteItem(it) },
+        onToggleDeleteFileFromDevice = { viewModel.setDeleteFileFromDevice(it) },
         onConfirmDelete = { viewModel.confirmDeleteItem() },
         onCancelDelete = { viewModel.requestDeleteItem(null) },
         onConfirmClearAll = { viewModel.confirmClearAll() },
@@ -139,6 +146,7 @@ fun HistoryScreenContent(
     onOpenMedia: (DownloadTask) -> Unit,
     onShareMedia: (DownloadTask) -> Unit,
     onDeleteMedia: (DownloadTask) -> Unit,
+    onToggleDeleteFileFromDevice: (Boolean) -> Unit = {},
     onConfirmDelete: () -> Unit,
     onCancelDelete: () -> Unit,
     onConfirmClearAll: () -> Unit,
@@ -229,6 +237,52 @@ fun HistoryScreenContent(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
+                // Compact storage usage summary bar
+                Surface(
+                    shape = ChipShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Storage,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(UiR.string.history_storage_summary_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                UiR.string.history_storage_summary_value,
+                                uiState.totalItemCount,
+                                formatStorageBytes(uiState.totalStorageBytes)
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
                 // Search field
                 OutlinedTextField(
                     value = searchQuery,
@@ -378,7 +432,7 @@ fun HistoryScreenContent(
     }
 
     // Confirm Single Delete Dialog
-    uiState.itemPendingDelete?.let { _ ->
+    uiState.itemPendingDelete?.let { pendingItem ->
         AlertDialog(
             onDismissRequest = onCancelDelete,
             shape = CardShape,
@@ -391,10 +445,42 @@ fun HistoryScreenContent(
                 )
             },
             text = {
-                Text(
-                    text = stringResource(UiR.string.history_delete_dialog_message),
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = stringResource(UiR.string.history_delete_dialog_message),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (!pendingItem.filePath.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onToggleDeleteFileFromDevice(!uiState.deleteFileFromDevice)
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = uiState.deleteFileFromDevice,
+                                onCheckedChange = onToggleDeleteFileFromDevice
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(UiR.string.history_delete_also_file),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(UiR.string.history_delete_also_file_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -446,6 +532,14 @@ fun HistoryScreenContent(
             }
         )
     }
+}
+
+private fun formatStorageBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    if (bytes < 1024L) return "$bytes B"
+    val exp = (Math.log(bytes.toDouble()) / Math.log(1024.0)).toInt().coerceIn(1, 6)
+    val pre = "KMGTPE"[exp - 1]
+    return String.format(Locale.US, "%.1f %sB", bytes / Math.pow(1024.0, exp.toDouble()), pre)
 }
 
 private fun getDayHeader(

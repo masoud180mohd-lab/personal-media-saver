@@ -374,4 +374,147 @@ class DownloadRepositoryIntegrationTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+
+    @Test
+    fun `executeDownload rejects stream whose declared fileSize exceeds maxDownloadSizeBytes`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dao = appDatabase.downloadDao()
+        val tempFiles = TempFileManager(context)
+        val worker = DownloadWorker(OkHttpClient(), dao, tempFiles, MediaStoreManager(context), DefaultMuxingEngine())
+        val downloadId = "oversized-precheck"
+        dao.insert(
+            DownloadEntity(
+                id = downloadId,
+                url = "https://www.youtube.com/watch?v=big1",
+                platform = "YOUTUBE",
+                mediaId = "big1",
+                status = "QUEUED"
+            )
+        )
+
+        val result = worker.executeDownload(
+            downloadId = downloadId,
+            targetFileName = "big_video.mp4",
+            platform = com.mediasaver.core.model.PlatformId.YOUTUBE,
+            videoStream = com.mediasaver.core.model.StreamInfo(
+                url = "https://www.youtube.com/videoplayback",
+                format = "mp4",
+                mimeType = "video/mp4",
+                fileSize = 2_000L
+            ),
+            maxDownloadSizeBytes = 1_000L
+        )
+
+        org.junit.Assert.assertTrue(result.isFailure)
+        val err = result.exceptionOrNull() as? com.mediasaver.core.model.error.AppError.FileSizeLimitExceeded
+        org.junit.Assert.assertNotNull(err)
+        assertEquals(2_000L, err?.actualBytes)
+        assertEquals(1_000L, err?.maxBytes)
+        assertEquals("FAILED", dao.getById(downloadId)?.status)
+    }
+
+    @Test
+    fun `executeDownload aborts streaming download exceeding maxDownloadSizeBytes and cleans temp file`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        org.robolectric.shadows.ShadowStatFs.registerStats(context.cacheDir, 100_000, 90_000, 90_000)
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.start()
+        try {
+            val payload = byteArrayOf(0, 0, 0, 20) + "ftypisom".toByteArray() + ByteArray(256)
+            server.enqueue(
+                okhttp3.mockwebserver.MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "video/mp4")
+                    .setChunkedBody(okio.Buffer().write(payload), 32)
+            )
+
+            val client = OkHttpClient.Builder()
+                .proxy(java.net.Proxy.NO_PROXY)
+                .dns(object : okhttp3.Dns {
+                    override fun lookup(hostname: String) = listOf(java.net.InetAddress.getLoopbackAddress())
+                })
+                .build()
+            val dao = appDatabase.downloadDao()
+            val tempFiles = TempFileManager(context)
+            val worker = DownloadWorker(client, dao, tempFiles, MediaStoreManager(context), DefaultMuxingEngine())
+            val downloadId = "oversized-stream"
+            dao.insert(
+                DownloadEntity(
+                    id = downloadId,
+                    url = "https://www.youtube.com/watch?v=big2",
+                    platform = "YOUTUBE",
+                    mediaId = "big2",
+                    status = "QUEUED"
+                )
+            )
+            val streamUrl = server.url("/videoplayback").toString()
+            val result = worker.executeDownload(
+                downloadId = downloadId,
+                targetFileName = "stream_big.mp4",
+                platform = com.mediasaver.core.model.PlatformId.YOUTUBE,
+                videoStream = com.mediasaver.core.model.StreamInfo(
+                    url = streamUrl,
+                    format = "mp4",
+                    mimeType = "video/mp4",
+                    fileSize = null
+                ),
+                maxDownloadSizeBytes = 100L
+            )
+
+            org.junit.Assert.assertTrue(result.isFailure)
+            org.junit.Assert.assertTrue(
+                result.exceptionOrNull() is com.mediasaver.core.model.error.AppError.FileSizeLimitExceeded
+            )
+            org.junit.Assert.assertFalse(tempFiles.createTempDownloadFile(downloadId).exists())
+            assertEquals("FAILED", dao.getById(downloadId)?.status)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `delete removes device file only when deleteFile is true`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dao = appDatabase.downloadDao()
+        val tempFiles = TempFileManager(context)
+        val mediaStore = MediaStoreManager(context)
+        val worker = DownloadWorker(OkHttpClient(), dao, tempFiles, mediaStore, DefaultMuxingEngine())
+        val repoWithStorage = DownloadRepositoryImpl(testQueue, dao, worker, mediaStore)
+
+        val keepFile = java.io.File(context.filesDir, "keep_test_media.mp4").apply { writeText("keep") }
+        val removeFile = java.io.File(context.filesDir, "remove_test_media.mp4").apply { writeText("remove") }
+
+        dao.insertAll(
+            listOf(
+                DownloadEntity(
+                    id = "del-keep",
+                    url = "https://youtube.com/watch?v=k1",
+                    platform = "YOUTUBE",
+                    mediaId = "k1",
+                    status = "COMPLETED",
+                    filePath = keepFile.absolutePath
+                ),
+                DownloadEntity(
+                    id = "del-remove",
+                    url = "https://youtube.com/watch?v=r1",
+                    platform = "YOUTUBE",
+                    mediaId = "r1",
+                    status = "COMPLETED",
+                    filePath = removeFile.absolutePath
+                )
+            )
+        )
+
+        val deletedWhenFalse = repoWithStorage.delete("del-keep", deleteFile = false)
+        org.junit.Assert.assertFalse(deletedWhenFalse)
+        org.junit.Assert.assertNull(dao.getById("del-keep"))
+        org.junit.Assert.assertTrue(keepFile.exists())
+
+        val deletedWhenTrue = repoWithStorage.delete("del-remove", deleteFile = true)
+        org.junit.Assert.assertTrue(deletedWhenTrue)
+        org.junit.Assert.assertNull(dao.getById("del-remove"))
+        org.junit.Assert.assertFalse(removeFile.exists())
+
+        keepFile.delete()
+    }
 }
