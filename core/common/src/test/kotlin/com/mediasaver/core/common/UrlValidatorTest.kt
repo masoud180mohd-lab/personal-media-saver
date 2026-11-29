@@ -143,4 +143,34 @@ class UrlValidatorTest {
         assertFalse(UrlValidator.isValid("javascript:alert(1)"))
         assertFalse(UrlValidator.isValid("http://127.0.0.1/exploit"))
     }
+
+    @Test
+    fun `extractSupportedUrl extracts supported links from wrapped captions and upgrades http`() {
+        val yt = UrlValidator.extractSupportedUrl("Check this lecture: http://youtube.com/watch?v=jNQXAC9IVRw!")
+        assertEquals("https://youtube.com/watch?v=jNQXAC9IVRw", yt?.normalizedUrl)
+        assertEquals(PlatformId.YOUTUBE, yt?.platform)
+
+        val pin = UrlValidator.extractSupportedUrl("Cool origami pin (https://pin.it/abc123).")
+        assertEquals("https://pin.it/abc123", pin?.normalizedUrl)
+        assertEquals(PlatformId.PINTEREST, pin?.platform)
+
+        val x = UrlValidator.extractSupportedUrl("Watch https://x.com/user/status/1793659050588491954, very good")
+        assertEquals("https://x.com/user/status/1793659050588491954", x?.normalizedUrl)
+        assertEquals(PlatformId.TWITTER, x?.platform)
+
+        val bare = UrlValidator.extractSupportedUrl("  pin.it/xyz987  ")
+        assertEquals("https://pin.it/xyz987", bare?.normalizedUrl)
+        assertEquals(PlatformId.PINTEREST, bare?.platform)
+    }
+
+    @Test
+    fun `extractSupportedUrl ignores unsupported, dangerous, or oversized inputs`() {
+        assertEquals(null, UrlValidator.extractSupportedUrl("Look at https://example.com/page"))
+        assertEquals(null, UrlValidator.extractSupportedUrl("javascript:alert(1)"))
+        assertEquals(null, UrlValidator.extractSupportedUrl("file:///sdcard/music.m4a"))
+        assertEquals(null, UrlValidator.extractSupportedUrl("http://127.0.0.1/youtube.com/watch?v=1"))
+
+        val oversized = "x".repeat(9000) + " https://youtube.com/watch?v=ignored"
+        assertEquals(null, UrlValidator.extractSupportedUrl(oversized))
+    }
 }

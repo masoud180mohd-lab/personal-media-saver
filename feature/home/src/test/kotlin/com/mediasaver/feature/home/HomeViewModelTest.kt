@@ -381,4 +381,51 @@ class HomeViewModelTest {
         assertEquals(listOf("Unnumbered Topic"), queuedTasks.map { it.title })
         assertEquals(listOf(null), queuedTasks.map { it.subfolder })
     }
+
+    @Test fun `clipboard detection surfaces supported link supports dismiss and fetches on accept`() {
+        val adapter = object : PlatformAdapter {
+            override val platformId = PlatformId.YOUTUBE
+            override val platformName = "YouTube"
+            override fun canHandle(url: String) = true
+            override suspend fun extractMediaInfo(url: String) = Result.success(
+                MediaInfo("jNQXAC9IVRw", PlatformId.YOUTUBE, "Me at the zoo", sourceUrl = url)
+            )
+            override suspend fun resolveStreams(mediaId: String) = Result.success(
+                listOf(StreamInfo("https://cdn.example/video.mp4", quality = "720p", format = "mp4"))
+            )
+            override suspend fun healthCheck() = AdapterStatus.OPERATIONAL
+        }
+        val resolver = PlatformResolver(listOf(adapter))
+        val vm = HomeViewModel(
+            ProcessUrlUseCase(resolver),
+            ResolveStreamsUseCase(resolver),
+            EnqueueDownloadUseCase(downloads),
+            GetSettingsUseCase(settings)
+        )
+
+        // Ignores unsupported URL
+        vm.onClipboardTextDetected("https://example.com/article")
+        assertNull(vm.uiState.value.clipboardSuggestionUrl)
+
+        // Detects wrapped supported link
+        vm.onClipboardTextDetected("Watch this: https://youtube.com/watch?v=jNQXAC9IVRw!")
+        assertEquals("https://youtube.com/watch?v=jNQXAC9IVRw", vm.uiState.value.clipboardSuggestionUrl)
+        assertEquals(PlatformId.YOUTUBE, vm.uiState.value.clipboardSuggestionPlatform)
+
+        // Dismiss hides suggestion and stays dismissed for same link
+        vm.dismissClipboardSuggestion()
+        assertNull(vm.uiState.value.clipboardSuggestionUrl)
+        vm.onClipboardTextDetected("https://youtube.com/watch?v=jNQXAC9IVRw")
+        assertNull(vm.uiState.value.clipboardSuggestionUrl)
+
+        // New supported link appears cleanly and accept populates URL + fetches
+        vm.onClipboardTextDetected("https://youtube.com/watch?v=another12345")
+        assertEquals("https://youtube.com/watch?v=another12345", vm.uiState.value.clipboardSuggestionUrl)
+        vm.acceptClipboardSuggestion()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(vm.uiState.value.clipboardSuggestionUrl)
+        assertEquals("https://youtube.com/watch?v=another12345", vm.uiState.value.urlInput)
+        assertEquals("Me at the zoo", vm.uiState.value.mediaInfo?.title)
+    }
 }

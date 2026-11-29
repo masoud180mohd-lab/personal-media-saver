@@ -202,4 +202,15 @@
     <string name="player_notification_channel_name">Media Playback</string>
     <string name="player_notification_channel_desc">Background audio player controls</string>
     <string name="player_video_title_fallback">Saved Media</string>
+
+    <string name="clipboard_detected_title">%1$s link copied</string>
+    <string name="clipboard_paste_fetch">Paste &amp; Fetch</string>
+    <string name="quick_share_title">Quick Save</string>
+    <string name="quick_share_open_app">Open in app</string>
+    <string name="quick_share_fetching">Fetching media info...</string>
+    <string name="quick_share_select_in_app">Select videos in app</string>
+    <string name="quick_share_download_all">Download All (%1$d)</string>
+    <string name="quick_share_items_count">%1$d items</string>
+    <string name="quick_share_videos_count">%1$d videos</string>
+    <string name="quick_share_queued_toast">Download started in background</string>
 </resources>

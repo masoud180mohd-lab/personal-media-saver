@@ -1,5 +1,6 @@
 package com.mediasaver.feature.home
 
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
@@ -7,12 +8,14 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,11 +71,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.mediasaver.core.common.UrlValidator
 import com.mediasaver.core.model.MediaInfo
 import com.mediasaver.core.model.PlatformId
 import com.mediasaver.core.model.StreamInfo
@@ -82,6 +87,8 @@ import com.mediasaver.core.ui.components.ErrorState
 import com.mediasaver.core.ui.components.MediaPreviewCard
 import com.mediasaver.core.ui.components.QualityChipRow
 import com.mediasaver.core.ui.components.UrlInputCard
+import com.mediasaver.core.ui.components.getDisplayName
+import com.mediasaver.core.ui.components.getIcon
 import com.mediasaver.core.ui.theme.MediaSaverTheme
 import com.mediasaver.core.ui.util.rememberIsReduceMotionEnabled
 
@@ -96,7 +103,26 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val windowInfo = LocalWindowInfo.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(windowInfo.isWindowFocused) {
+        if (windowInfo.isWindowFocused) {
+            val clipText = runCatching {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val desc = clipboard?.primaryClipDescription
+                if (clipboard?.hasPrimaryClip() == true &&
+                    (desc?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true ||
+                        desc?.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML) == true)
+                ) {
+                    clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                } else {
+                    null
+                }
+            }.getOrNull()
+            viewModel.onClipboardTextDetected(clipText)
+        }
+    }
 
     LaunchedEffect(initialSharedUrl) {
         if (!initialSharedUrl.isNullOrBlank()) {
@@ -126,12 +152,18 @@ fun HomeScreen(
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val clip = clipboard?.primaryClip
             if (clip != null && clip.itemCount > 0) {
-                val text = clip.getItemAt(0).text?.toString().orEmpty()
+                val raw = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+                val text = UrlValidator.extractSupportedUrl(raw)?.normalizedUrl ?: raw
                 if (text.isNotBlank()) {
                     viewModel.onUrlChange(text)
                 }
             }
         },
+        onAcceptClipboardSuggestion = {
+            keyboardController?.hide()
+            viewModel.acceptClipboardSuggestion()
+        },
+        onDismissClipboardSuggestion = { viewModel.dismissClipboardSuggestion() },
         onSelectStream = { viewModel.onSelectStream(it) },
         onStartDownload = { stream ->
             viewModel.startDownload(stream)
@@ -176,7 +208,9 @@ fun HomeScreenContent(
     onSelectPlaylistQuality: (String) -> Unit = {},
     onToggleOrganizeInPlaylistFolder: (Boolean) -> Unit = {},
     onToggleNumberPlaylistEpisodes: (Boolean) -> Unit = {},
-    onStartPlaylistBatchDownload: () -> Unit = {}
+    onStartPlaylistBatchDownload: () -> Unit = {},
+    onAcceptClipboardSuggestion: () -> Unit = {},
+    onDismissClipboardSuggestion: () -> Unit = {}
 ) {
     val isReduceMotion = rememberIsReduceMotionEnabled()
     val haptic = LocalHapticFeedback.current
@@ -211,6 +245,25 @@ fun HomeScreenContent(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            // Clipboard Auto-Detect Banner
+            AnimatedVisibility(
+                visible = uiState.clipboardSuggestionUrl != null,
+                enter = if (isReduceMotion) fadeIn() else fadeIn() + expandVertically(),
+                exit = if (isReduceMotion) fadeOut() else fadeOut() + shrinkVertically()
+            ) {
+                uiState.clipboardSuggestionUrl?.let { suggestedUrl ->
+                    ClipboardSuggestionBanner(
+                        url = suggestedUrl,
+                        platform = uiState.clipboardSuggestionPlatform,
+                        onAccept = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAcceptClipboardSuggestion()
+                        },
+                        onDismiss = onDismissClipboardSuggestion
+                    )
+                }
             }
 
             // UrlInputCard
@@ -460,6 +513,86 @@ fun HomeScreenContent(
             modifier = Modifier.align(Alignment.BottomCenter)
         ) { snackbarData ->
             AppSnackbar(snackbarData = snackbarData)
+        }
+    }
+}
+
+@Composable
+private fun ClipboardSuggestionBanner(
+    url: String,
+    platform: PlatformId,
+    onAccept: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        shape = CardShape,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = platform.getIcon(),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(UiR.string.clipboard_detected_title, platform.getDisplayName()),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = url,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Button(
+                onClick = onAccept,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Text(
+                    text = stringResource(UiR.string.clipboard_paste_fetch),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(UiR.string.common_close),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }

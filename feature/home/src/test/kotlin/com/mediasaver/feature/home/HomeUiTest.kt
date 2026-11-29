@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performClick
@@ -268,5 +269,38 @@ class HomeUiTest {
 
         composeTestRule.onAllNodes(hasSetTextAction())[1].performScrollTo().performTextInput("59")
         composeTestRule.onNodeWithText("59. Video 59").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `HomeScreenContent displays clipboard banner and dispatches accept and dismiss`() {
+        var accepted = false
+        var dismissed = false
+        val suggestedUrl = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+
+        composeTestRule.setContent {
+            HomeScreenContent(
+                uiState = HomeUiState(
+                    clipboardSuggestionUrl = suggestedUrl,
+                    clipboardSuggestionPlatform = PlatformId.YOUTUBE
+                ),
+                snackbarHostState = SnackbarHostState(),
+                onUrlChange = {},
+                onProcessUrl = {},
+                onPaste = {},
+                onSelectStream = {},
+                onStartDownload = {},
+                onStartBatchDownload = {},
+                onAcceptClipboardSuggestion = { accepted = true },
+                onDismissClipboardSuggestion = { dismissed = true }
+            )
+        }
+
+        composeTestRule.onNodeWithText("YouTube link copied").assertIsDisplayed()
+        composeTestRule.onNodeWithText(suggestedUrl).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Paste & Fetch").performClick()
+        assertTrue(accepted)
+
+        composeTestRule.onNodeWithContentDescription("Close").performClick()
+        assertTrue(dismissed)
     }
 }

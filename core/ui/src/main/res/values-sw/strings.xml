@@ -202,4 +202,15 @@
     <string name="player_notification_channel_name">Uchezaji wa Media</string>
     <string name="player_notification_channel_desc">Vidhibiti vya kicheza sauti nyuma ya mfumo</string>
     <string name="player_video_title_fallback">Media Iliyohifadhiwa</string>
+
+    <string name="clipboard_detected_title">Kiungo cha %1$s kimenakiliwa</string>
+    <string name="clipboard_paste_fetch">Bandika na Leta</string>
+    <string name="quick_share_title">Hifadhi Haraka</string>
+    <string name="quick_share_open_app">Fungua ndani ya app</string>
+    <string name="quick_share_fetching">Inaleta taarifa za media...</string>
+    <string name="quick_share_select_in_app">Chagua video ndani ya app</string>
+    <string name="quick_share_download_all">Pakua Zote (%1$d)</string>
+    <string name="quick_share_items_count">Vipengee %1$d</string>
+    <string name="quick_share_videos_count">Video %1$d</string>
+    <string name="quick_share_queued_toast">Upakuaji umeanza nyuma ya mfumo</string>
 </resources>

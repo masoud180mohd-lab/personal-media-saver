@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mediasaver.core.common.FileNameSanitizer
 import com.mediasaver.core.common.PlatformDetector
+import com.mediasaver.core.common.UrlValidator
 import com.mediasaver.core.domain.usecase.EnqueueDownloadUseCase
 import com.mediasaver.core.domain.usecase.GetSettingsUseCase
 import com.mediasaver.core.domain.usecase.ProcessUrlUseCase
@@ -38,12 +39,18 @@ class HomeViewModel @Inject constructor(
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private var extraction: Job? = null
+    private var dismissedClipboardUrl: String? = null
 
     fun onUrlChange(newUrl: String) {
         if (newUrl == _uiState.value.urlInput) return
         extraction?.cancel()
         val detected = PlatformDetector.detect(newUrl)
+        val trimmedNew = newUrl.trim()
         _uiState.update {
+            val matchedSuggestion = trimmedNew.isNotEmpty() && trimmedNew == it.clipboardSuggestionUrl
+            if (matchedSuggestion) {
+                dismissedClipboardUrl = trimmedNew
+            }
             it.copy(
                 urlInput = newUrl,
                 mediaInfo = null,
@@ -53,7 +60,64 @@ class HomeViewModel @Inject constructor(
                 playlistEnqueueProgress = null,
                 isExtracting = false,
                 detectedPlatform = detected,
-                errorMessage = null
+                errorMessage = null,
+                clipboardSuggestionUrl = if (matchedSuggestion) null else it.clipboardSuggestionUrl,
+                clipboardSuggestionPlatform = if (matchedSuggestion) PlatformId.UNKNOWN else it.clipboardSuggestionPlatform
+            )
+        }
+    }
+
+    fun onClipboardTextDetected(rawText: String?) {
+        val validated = UrlValidator.extractSupportedUrl(rawText)
+        val state = _uiState.value
+        if (validated == null ||
+            validated.normalizedUrl == state.urlInput.trim() ||
+            validated.normalizedUrl == dismissedClipboardUrl
+        ) {
+            if (state.clipboardSuggestionUrl != null) {
+                _uiState.update {
+                    it.copy(
+                        clipboardSuggestionUrl = null,
+                        clipboardSuggestionPlatform = PlatformId.UNKNOWN
+                    )
+                }
+            }
+            return
+        }
+        if (state.clipboardSuggestionUrl != validated.normalizedUrl ||
+            state.clipboardSuggestionPlatform != validated.platform
+        ) {
+            _uiState.update {
+                it.copy(
+                    clipboardSuggestionUrl = validated.normalizedUrl,
+                    clipboardSuggestionPlatform = validated.platform
+                )
+            }
+        }
+    }
+
+    fun acceptClipboardSuggestion() {
+        val url = _uiState.value.clipboardSuggestionUrl ?: return
+        dismissedClipboardUrl = url
+        _uiState.update {
+            it.copy(
+                clipboardSuggestionUrl = null,
+                clipboardSuggestionPlatform = PlatformId.UNKNOWN
+            )
+        }
+        onUrlChange(url)
+        processUrl(url)
+    }
+
+    fun dismissClipboardSuggestion() {
+        val current = _uiState.value.clipboardSuggestionUrl
+        if (current != null) {
+            dismissedClipboardUrl = current
+        }
+        _uiState.update {
+            it.copy(
+                clipboardSuggestionUrl = null,
+                clipboardSuggestionPlatform = PlatformId.UNKNOWN
             )
         }
     }

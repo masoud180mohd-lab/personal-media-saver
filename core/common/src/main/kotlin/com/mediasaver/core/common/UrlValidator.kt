@@ -26,6 +26,9 @@ data class ValidatedUrl(
 object UrlValidator {
 
     const val MAX_URL_LENGTH = 2048
+    private const val MAX_CLIPBOARD_SCAN_LENGTH = 8192
+    private val HTTP_URL_REGEX = Regex("(?i)https?://[^\\s<>\"'\\]\\[{}]+")
+    private val TRAILING_PUNCTUATION = charArrayOf('.', ',', ';', ':', '!', '?', ')', '»', '”', '’', '"', '\'')
 
     /**
      * Validates an input string against URL safety rules.
@@ -126,4 +129,41 @@ object UrlValidator {
      * Quick check if the URL is non-empty, within size bounds, and syntactically valid.
      */
     fun isValid(url: String?): Boolean = validate(url).isSuccess
+
+    /**
+     * Scans raw text (such as a clipboard entry or share caption) and returns the first validated
+     * external platform URL, or null when no supported URL is found.
+     */
+    fun extractSupportedUrl(text: String?): ValidatedUrl? {
+        if (text.isNullOrBlank()) return null
+        val bounded = text.take(MAX_CLIPBOARD_SCAN_LENGTH)
+
+        HTTP_URL_REGEX.findAll(bounded).forEach { match ->
+            val candidate = match.value.trimEnd(*TRAILING_PUNCTUATION)
+            val validated = validate(candidate).getOrNull()
+            if (validated != null &&
+                validated.platform != PlatformId.UNKNOWN &&
+                validated.platform != PlatformId.WHATSAPP
+            ) {
+                return validated
+            }
+        }
+
+        val trimmed = bounded.trim()
+        if (trimmed.none { it.isWhitespace() } && '.' in trimmed && "://" !in trimmed) {
+            val schemePrefix = trimmed.substringBefore(':', missingDelimiterValue = "").trim().lowercase()
+            if (schemePrefix.isEmpty() || (!SecurityUtils.isDangerousScheme(schemePrefix) && ':' !in trimmed)) {
+                val bareCandidate = "https://${trimmed.trimEnd(*TRAILING_PUNCTUATION)}"
+                val validated = validate(bareCandidate).getOrNull()
+                if (validated != null &&
+                    validated.platform != PlatformId.UNKNOWN &&
+                    validated.platform != PlatformId.WHATSAPP
+                ) {
+                    return validated
+                }
+            }
+        }
+
+        return null
+    }
 }

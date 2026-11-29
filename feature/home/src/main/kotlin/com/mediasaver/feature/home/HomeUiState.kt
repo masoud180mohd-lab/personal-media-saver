@@ -21,5 +21,7 @@ data class HomeUiState(
     val playlistEnqueueProgress: String? = null,
     val isEnqueuing: Boolean = false,
     val downloadEnqueuedMessage: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val clipboardSuggestionUrl: String? = null,
+    val clipboardSuggestionPlatform: PlatformId = PlatformId.UNKNOWN
 )
