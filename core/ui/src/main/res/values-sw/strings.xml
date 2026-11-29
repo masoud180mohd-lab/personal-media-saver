@@ -130,6 +130,14 @@
     <string name="status_empty_title">Hakuna status zilizopatikana</string>
     <string name="status_empty_description">Tazama picha au video kwenye status za WhatsApp kwanza, kisha rudi hapa na uguse Onyesha upya.</string>
     <string name="status_saved_to_gallery">Status imehifadhiwa kwenye galeria</string>
+    <string name="status_select">Chagua</string>
+    <string name="status_select_all">Chagua Zote</string>
+    <string name="status_clear_selection">Ondoa</string>
+    <string name="status_share">Shiriki</string>
+    <string name="status_mute">Zima sauti</string>
+    <string name="status_unmute">Washa sauti</string>
+    <string name="status_preview_counter">%1$d / %2$d</string>
+    <string name="status_saving">Inahifadhi...</string>
 
     <string name="settings_title">Mipangilio</string>
     <string name="settings_subtitle">Mapendeleo, hifadhi na lugha</string>

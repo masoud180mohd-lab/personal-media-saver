@@ -114,6 +114,7 @@ dependencies {
     implementation(project(":platform:facebook"))
     implementation(project(":platform:twitter"))
     implementation(project(":platform:pinterest"))
+    implementation(project(":platform:reddit"))
 
     // Feature Modules
     implementation(project(":feature:home"))

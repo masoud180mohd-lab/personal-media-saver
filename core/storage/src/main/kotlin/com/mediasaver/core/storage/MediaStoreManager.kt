@@ -123,6 +123,7 @@ class MediaStoreManager @Inject constructor(
                 PlatformId.FACEBOOK -> "Facebook"
                 PlatformId.TWITTER -> "X"
                 PlatformId.PINTEREST -> "Pinterest"
+                PlatformId.REDDIT -> "Reddit"
                 PlatformId.UNKNOWN -> "Downloads"
             }
             val safeSubfolder = subfolder

@@ -32,6 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
@@ -51,6 +53,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -141,7 +144,8 @@ fun StatusBrowserScreen(
         onRefresh = { viewModel.scanStatuses() },
         onSaveStatus = { viewModel.saveStatus(it) },
         onSaveStatuses = { viewModel.saveStatuses(it) },
-        onSetFilter = { viewModel.setFilter(it) }
+        onSetFilter = { viewModel.setFilter(it) },
+        onToggleBusiness = { viewModel.toggleBusinessWhatsApp(it) }
     )
 }
 
@@ -154,10 +158,13 @@ fun StatusBrowserScreenContent(
     onRefresh: () -> Unit,
     onSaveStatus: (WhatsAppStatus) -> Unit,
     onSaveStatuses: (List<WhatsAppStatus>) -> Unit = { list -> list.forEach(onSaveStatus) },
-    onSetFilter: (StatusFilter) -> Unit
+    onSetFilter: (StatusFilter) -> Unit,
+    onToggleBusiness: (Boolean) -> Unit = {}
 ) {
+    var isSelectionMode by remember { mutableStateOf(false) }
     var selectedStatusIds by remember { mutableStateOf(setOf<String>()) }
     var filterSavedOnly by remember { mutableStateOf(false) }
+    var previewStatusId by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
 
@@ -167,6 +174,18 @@ fun StatusBrowserScreenContent(
         } else {
             uiState.filteredStatuses
         }
+    }
+    val unsavedDisplayed = remember(displayedStatuses) {
+        displayedStatuses.filter { !it.isSaved }
+    }
+    val selectionActive = isSelectionMode || selectedStatusIds.isNotEmpty()
+
+    LaunchedEffect(uiState.statuses) {
+        val availableUnsavedIds = uiState.statuses.asSequence()
+            .filter { !it.isSaved }
+            .map { it.id }
+            .toSet()
+        selectedStatusIds = selectedStatusIds.intersect(availableUnsavedIds)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -214,6 +233,51 @@ fun StatusBrowserScreenContent(
                         }
                     }
                 }
+            }
+
+            // Personal / Business switcher
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = !uiState.isBusinessWhatsApp,
+                    onClick = {
+                        if (uiState.isBusinessWhatsApp) {
+                            selectedStatusIds = emptySet()
+                            isSelectionMode = false
+                            previewStatusId = null
+                            onToggleBusiness(false)
+                        }
+                    },
+                    label = { Text(stringResource(UiR.string.status_personal)) },
+                    shape = ChipShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                )
+                FilterChip(
+                    selected = uiState.isBusinessWhatsApp,
+                    onClick = {
+                        if (!uiState.isBusinessWhatsApp) {
+                            selectedStatusIds = emptySet()
+                            isSelectionMode = false
+                            previewStatusId = null
+                            onToggleBusiness(true)
+                        }
+                    },
+                    label = { Text(stringResource(UiR.string.status_business)) },
+                    shape = ChipShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                )
             }
 
             if (!uiState.isPermissionGranted) {
@@ -310,7 +374,7 @@ fun StatusBrowserScreenContent(
                     }
                 }
             } else {
-                // Top bar with selection count + Save button (animated visibility)
+                // Top bar with selection count + Select All / Save button / Select toggle
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -324,46 +388,112 @@ fun StatusBrowserScreenContent(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
                         Text(
-                            text = if (selectionCount > 0) {
+                            text = if (selectionActive) {
                                 stringResource(UiR.string.status_selected_count, selectionCount)
                             } else {
                                 stringResource(UiR.string.status_total_count, displayedStatuses.size)
                             },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (selectionCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (selectionActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
 
-                    AnimatedVisibility(
-                        visible = selectionCount > 0,
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        Button(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val toSave = uiState.statuses.filter { it.id in selectedStatusIds && !it.isSaved }
-                                onSaveStatuses(toSave)
-                                selectedStatusIds = emptySet()
-                            },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
+                    if (selectionActive) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val allUnsavedSelected = unsavedDisplayed.isNotEmpty() &&
+                                unsavedDisplayed.all { it.id in selectedStatusIds }
+                            if (unsavedDisplayed.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        selectedStatusIds = if (allUnsavedSelected) {
+                                            emptySet()
+                                        } else {
+                                            unsavedDisplayed.mapTo(mutableSetOf()) { it.id }
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (allUnsavedSelected) {
+                                                UiR.string.status_clear_selection
+                                            } else {
+                                                UiR.string.status_select_all
+                                            }
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = selectionCount > 0,
+                                enter = fadeIn(),
+                                exit = fadeOut()
+                            ) {
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        val toSave = uiState.statuses.filter { it.id in selectedStatusIds && !it.isSaved }
+                                        onSaveStatuses(toSave)
+                                        selectedStatusIds = emptySet()
+                                        isSelectionMode = false
+                                    },
+                                    enabled = uiState.savingStatusId == null,
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SaveAlt,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(UiR.string.status_save_count, selectionCount),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    selectedStatusIds = emptySet()
+                                    isSelectionMode = false
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(UiR.string.common_close),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    } else if (unsavedDisplayed.isNotEmpty()) {
+                        TextButton(
+                            onClick = { isSelectionMode = true }
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.SaveAlt,
+                                imageVector = Icons.Rounded.Checklist,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = stringResource(UiR.string.status_save_count, selectionCount),
+                                text = stringResource(UiR.string.status_select),
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -469,25 +599,25 @@ fun StatusBrowserScreenContent(
                             StatusCard(
                                 status = status,
                                 isSelected = isSelected,
+                                selectionMode = selectionActive,
                                 onClick = {
-                                    if (!status.isSaved) {
-                                        // Toggle selection only for unsaved statuses
-                                        selectedStatusIds = if (isSelected) {
-                                            selectedStatusIds - status.id
-                                        } else {
-                                            selectedStatusIds + status.id
-                                        }
-                                    } else if (selectedStatusIds.isEmpty()) {
-                                        // Open saved media cleanly via its persisted MediaStore URI when available
-                                        try {
-                                            val targetUri = Uri.parse(status.savedPath?.takeIf { it.isNotBlank() } ?: status.uriString)
-                                            val mimeType = if (status.mediaType == StatusMediaType.VIDEO) "video/mp4" else "image/*"
-                                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                                setDataAndType(targetUri, mimeType)
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    if (selectionActive) {
+                                        if (!status.isSaved) {
+                                            selectedStatusIds = if (isSelected) {
+                                                selectedStatusIds - status.id
+                                            } else {
+                                                selectedStatusIds + status.id
                                             }
-                                            context.startActivity(Intent.createChooser(intent, "Open status"))
-                                        } catch (_: Exception) {}
+                                        }
+                                    } else {
+                                        previewStatusId = status.id
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    isSelectionMode = true
+                                    if (!status.isSaved) {
+                                        selectedStatusIds = selectedStatusIds + status.id
                                     }
                                 }
                             )
@@ -503,6 +633,36 @@ fun StatusBrowserScreenContent(
         ) { snackbarData ->
             AppSnackbar(snackbarData = snackbarData)
         }
+    }
+
+    val previewIndex = previewStatusId?.let { id ->
+        displayedStatuses.indexOfFirst { it.id == id }
+    } ?: -1
+    if (previewIndex >= 0) {
+        StatusPreviewDialog(
+            statuses = displayedStatuses,
+            initialIndex = previewIndex,
+            savingStatusId = uiState.savingStatusId,
+            onSaveStatus = { status ->
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onSaveStatus(status)
+            },
+            onShareStatus = { status -> shareStatusMedia(context, status) },
+            onDismiss = { previewStatusId = null }
+        )
+    }
+}
+
+private fun shareStatusMedia(context: Context, status: WhatsAppStatus) {
+    runCatching {
+        val targetUri = Uri.parse(status.savedPath?.takeIf { it.isNotBlank() } ?: status.uriString)
+        val mimeType = if (status.mediaType == StatusMediaType.VIDEO) "video/mp4" else "image/*"
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, targetUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, status.fileName))
     }
 }
 

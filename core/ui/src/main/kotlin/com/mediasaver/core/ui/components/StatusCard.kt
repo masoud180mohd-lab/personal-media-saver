@@ -4,9 +4,10 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +33,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -43,12 +46,14 @@ import com.mediasaver.core.ui.theme.CardShape
 import com.mediasaver.core.ui.theme.MediaSaverTheme
 import com.mediasaver.core.ui.util.shimmerBackground
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun StatusCard(
     status: WhatsAppStatus,
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val ringBorderColor = if (isSelected) {
@@ -71,7 +76,11 @@ fun StatusCard(
                 color = ringBorderColor,
                 shape = CardShape
             )
-            .clickable { onClick() }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .semantics { contentDescription = status.fileName }
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             // Thumbnail image with shimmer placeholder
@@ -146,6 +155,19 @@ fun StatusCard(
                         )
                     }
                 }
+            }
+
+            // Selection affordance outline in multi-select mode for unsaved, unselected items
+            if (selectionMode && !isSelected && !status.isSaved) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.35f))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                )
             }
 
             // Selection overlay: check circle overlay

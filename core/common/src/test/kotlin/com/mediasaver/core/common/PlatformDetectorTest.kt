@@ -102,6 +102,14 @@ class PlatformDetectorTest {
     }
 
     @Test
+    fun `detects Reddit post, share, and video URLs`() {
+        assertEquals(PlatformId.REDDIT, PlatformDetector.detect("https://www.reddit.com/r/kotlin/comments/ab12/title/"))
+        assertEquals(PlatformId.REDDIT, PlatformDetector.detect("https://old.reddit.com/comments/ab12/"))
+        assertEquals(PlatformId.REDDIT, PlatformDetector.detect("https://redd.it/ab12"))
+        assertEquals(PlatformId.REDDIT, PlatformDetector.detect("https://v.redd.it/video77"))
+    }
+
+    @Test
     fun `detects WhatsApp local URI scheme`() {
         val url = "whatsapp://status/media_item"
         assertEquals(PlatformId.WHATSAPP, PlatformDetector.detect(url))
@@ -125,6 +133,7 @@ class PlatformDetectorTest {
         assertTrue(PlatformDetector.isSupported("https://facebook.com/watch/?v=123"))
         assertTrue(PlatformDetector.isSupported("https://x.com/user/status/123"))
         assertTrue(PlatformDetector.isSupported("https://www.pinterest.com/pin/123/"))
+        assertTrue(PlatformDetector.isSupported("https://www.reddit.com/comments/ab12/"))
         assertFalse(PlatformDetector.isSupported("https://vimeo.com/12345"))
     }
 }

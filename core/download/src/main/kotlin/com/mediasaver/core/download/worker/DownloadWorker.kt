@@ -269,6 +269,7 @@ class DownloadWorker @Inject constructor(
             PlatformId.FACEBOOK -> "https://www.facebook.com" to PlatformWebDomain("facebook.com", "fb.watch", "fbcdn.net")
             PlatformId.TWITTER -> "https://x.com" to PlatformWebDomain("x.com", "twitter.com", "t.co", "twimg.com")
             PlatformId.PINTEREST -> "https://www.pinterest.com" to PlatformWebDomain("pinterest.com", "pinimg.com", "pin.it")
+            PlatformId.REDDIT -> "https://www.reddit.com" to PlatformWebDomain("reddit.com", "redd.it", "redditmedia.com")
             PlatformId.YOUTUBE -> "https://www.youtube.com" to PlatformWebDomain("youtube.com", "googlevideo.com")
             PlatformId.TIKTOK -> "https://www.tiktok.com" to PlatformWebDomain(
                 "tiktok.com", "tiktokcdn.com", "tiktokcdn-us.com",

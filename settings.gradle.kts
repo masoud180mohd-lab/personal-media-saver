@@ -47,6 +47,7 @@ include(":platform:instagram")
 include(":platform:facebook")
 include(":platform:twitter")
 include(":platform:pinterest")
+include(":platform:reddit")
 
 // Feature modules
 include(":feature:home")

@@ -5,6 +5,7 @@ import com.mediasaver.core.domain.platform.PlatformResolver
 import com.mediasaver.platform.facebook.FacebookAdapter
 import com.mediasaver.platform.instagram.InstagramAdapter
 import com.mediasaver.platform.pinterest.PinterestAdapter
+import com.mediasaver.platform.reddit.RedditAdapter
 import com.mediasaver.platform.tiktok.TikTokAdapter
 import com.mediasaver.platform.twitter.TwitterAdapter
 import com.mediasaver.platform.whatsapp.WhatsAppAdapter
@@ -32,7 +33,8 @@ object PlatformModule {
         instagramAdapter: InstagramAdapter,
         facebookAdapter: FacebookAdapter,
         twitterAdapter: TwitterAdapter,
-        pinterestAdapter: PinterestAdapter
+        pinterestAdapter: PinterestAdapter,
+        redditAdapter: RedditAdapter
     ): @JvmSuppressWildcards List<PlatformAdapter> {
         return listOf(
             youTubeAdapter,
@@ -41,7 +43,8 @@ object PlatformModule {
             instagramAdapter,
             facebookAdapter,
             twitterAdapter,
-            pinterestAdapter
+            pinterestAdapter,
+            redditAdapter
         )
     }
 }

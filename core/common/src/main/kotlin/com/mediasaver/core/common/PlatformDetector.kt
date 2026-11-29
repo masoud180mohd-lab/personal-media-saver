@@ -55,6 +55,11 @@ object PlatformDetector {
         "pin.it"
     )
 
+    private val REDDIT_HOSTS = setOf(
+        "reddit.com",
+        "redd.it"
+    )
+
     /**
      * Identifies the platform from an input URL string.
      *
@@ -103,6 +108,10 @@ object PlatformDetector {
 
         if (PINTEREST_HOSTS.any { normalizedHost == it || normalizedHost.endsWith(".$it") }) {
             return PlatformId.PINTEREST
+        }
+
+        if (REDDIT_HOSTS.any { normalizedHost == it || normalizedHost.endsWith(".$it") }) {
+            return PlatformId.REDDIT
         }
 
         return PlatformId.UNKNOWN

@@ -287,7 +287,8 @@ fun HistoryScreenContent(
                         PlatformId.INSTAGRAM to "Instagram",
                         PlatformId.FACEBOOK to "Facebook",
                         PlatformId.TWITTER to "X",
-                        PlatformId.PINTEREST to "Pinterest"
+                        PlatformId.PINTEREST to "Pinterest",
+                        PlatformId.REDDIT to "Reddit"
                     )
 
                     platforms.forEach { (platform, label) ->

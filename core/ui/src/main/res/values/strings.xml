@@ -130,6 +130,14 @@
     <string name="status_empty_title">No Statuses Found</string>
     <string name="status_empty_description">Open WhatsApp and view status updates first. They will appear here automatically.</string>
     <string name="status_saved_to_gallery">Status saved to gallery</string>
+    <string name="status_select">Select</string>
+    <string name="status_select_all">Select All</string>
+    <string name="status_clear_selection">Clear</string>
+    <string name="status_share">Share</string>
+    <string name="status_mute">Mute</string>
+    <string name="status_unmute">Unmute</string>
+    <string name="status_preview_counter">%1$d / %2$d</string>
+    <string name="status_saving">Saving...</string>
 
     <string name="settings_title">Settings</string>
     <string name="settings_subtitle">Preferences, storage &amp; account configuration</string>

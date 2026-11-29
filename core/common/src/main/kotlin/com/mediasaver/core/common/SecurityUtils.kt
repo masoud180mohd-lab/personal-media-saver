@@ -21,7 +21,7 @@ object SecurityUtils {
         "jpg",
         "jpeg",
         "png",
-        "webp", "m4a", "mp3", "aac", "ogg"
+        "webp", "gif", "m4a", "mp3", "aac", "ogg"
     )
 
     /** Whitelist of permitted MIME type prefixes and full types. */
@@ -42,6 +42,7 @@ object SecurityUtils {
         "image/jpeg",
         "image/png",
         "image/webp",
+        "image/gif",
         "application/octet-stream"
     )
 

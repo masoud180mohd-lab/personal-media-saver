@@ -74,6 +74,7 @@ object FileNameSanitizer {
             PlatformId.FACEBOOK -> "Facebook"
             PlatformId.TWITTER -> "X"
             PlatformId.PINTEREST -> "Pinterest"
+            PlatformId.REDDIT -> "Reddit"
             PlatformId.UNKNOWN -> "Media"
         }
 
