@@ -1,7 +1,9 @@
 package com.mediasaver.feature.home
 
+import com.mediasaver.core.common.UrlValidator
 import com.mediasaver.core.model.MediaInfo
 import com.mediasaver.core.model.PlatformId
+import com.mediasaver.core.model.SearchResultItem
 import com.mediasaver.core.model.StreamInfo
 
 /**
@@ -11,6 +13,9 @@ data class HomeUiState(
     val urlInput: String = "",
     val detectedPlatform: PlatformId = PlatformId.UNKNOWN,
     val isExtracting: Boolean = false,
+    val isSearching: Boolean = false,
+    val searchResults: List<SearchResultItem> = emptyList(),
+    val lastSearchQuery: String? = null,
     val mediaInfo: MediaInfo? = null,
     val availableStreams: List<StreamInfo> = emptyList(),
     val selectedStream: StreamInfo? = null,
@@ -24,4 +29,22 @@ data class HomeUiState(
     val errorMessage: String? = null,
     val clipboardSuggestionUrl: String? = null,
     val clipboardSuggestionPlatform: PlatformId = PlatformId.UNKNOWN
-)
+) {
+    val isKeywordQuery: Boolean
+        get() {
+            val trimmed = urlInput.trim()
+            if (trimmed.isEmpty() || detectedPlatform != PlatformId.UNKNOWN) return false
+            return !looksLikeUrl(trimmed)
+        }
+
+    companion object {
+        fun looksLikeUrl(input: String): Boolean {
+            val trimmed = input.trim()
+            if (trimmed.isEmpty()) return false
+            return trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("whatsapp://", ignoreCase = true) ||
+                UrlValidator.extractSupportedUrl(trimmed) != null
+        }
+    }
+}

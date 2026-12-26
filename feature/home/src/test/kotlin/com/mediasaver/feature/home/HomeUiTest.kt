@@ -303,4 +303,66 @@ class HomeUiTest {
         composeTestRule.onNodeWithContentDescription("Close").performClick()
         assertTrue(dismissed)
     }
+
+    @Test
+    fun `HomeScreenContent switches to Search mode for keywords and shows Song and Google Web chips`() {
+        var songSearchClicked = false
+        var webSearchClicked = false
+
+        composeTestRule.setContent {
+            HomeScreenContent(
+                uiState = HomeUiState(urlInput = "Surah Al-Fatihah"),
+                snackbarHostState = SnackbarHostState(),
+                onUrlChange = {},
+                onProcessUrl = {},
+                onPaste = {},
+                onSelectStream = {},
+                onStartDownload = {},
+                onStartBatchDownload = {},
+                onSongSearch = { songSearchClicked = true },
+                onWebSearch = { webSearchClicked = true }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Search").assertIsDisplayed().assertIsEnabled()
+        composeTestRule.onNodeWithText("Song Search").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("Search on Google").assertIsDisplayed().performClick()
+        assertTrue(songSearchClicked)
+        assertTrue(webSearchClicked)
+    }
+
+    @Test
+    fun `HomeScreenContent renders search results and dispatches selection`() {
+        val sample = com.mediasaver.core.model.SearchResultItem(
+            id = "jNQXAC9IVRw",
+            platform = PlatformId.YOUTUBE,
+            title = "Me at the zoo",
+            author = "jawed",
+            durationSeconds = 19,
+            url = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        )
+        var selected: com.mediasaver.core.model.SearchResultItem? = null
+
+        composeTestRule.setContent {
+            HomeScreenContent(
+                uiState = HomeUiState(
+                    urlInput = "zoo",
+                    searchResults = listOf(sample)
+                ),
+                snackbarHostState = SnackbarHostState(),
+                onUrlChange = {},
+                onProcessUrl = {},
+                onPaste = {},
+                onSelectStream = {},
+                onStartDownload = {},
+                onStartBatchDownload = {},
+                onSelectSearchResult = { selected = it }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Search Results").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("1 found").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Me at the zoo").performScrollTo().performClick()
+        assertEquals(sample, selected)
+    }
 }

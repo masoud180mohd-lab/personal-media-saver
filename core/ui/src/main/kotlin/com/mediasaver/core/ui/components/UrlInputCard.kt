@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,13 +14,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -27,6 +32,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.mediasaver.core.model.PlatformId
 import com.mediasaver.core.ui.R as UiR
 import com.mediasaver.core.ui.theme.CardShape
+import com.mediasaver.core.ui.theme.ChipShape
 import com.mediasaver.core.ui.theme.MediaSaverTheme
 
 @Composable
@@ -64,7 +72,11 @@ fun UrlInputCard(
     onFetchClick: () -> Unit,
     onClearClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    isSearchMode: Boolean = false,
+    onVoiceSearchClick: (() -> Unit)? = null,
+    onSongSearchClick: (() -> Unit)? = null,
+    onWebSearchClick: (() -> Unit)? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
 
@@ -98,15 +110,17 @@ fun UrlInputCard(
                     .onFocusChanged { isFocused = it.isFocused },
                 placeholder = {
                     Text(
-                        text = stringResource(UiR.string.home_url_placeholder),
+                        text = stringResource(UiR.string.home_search_or_url_placeholder),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Rounded.Link,
-                        contentDescription = stringResource(UiR.string.home_link),
+                        imageVector = if (isSearchMode) Icons.Rounded.Search else Icons.Rounded.Link,
+                        contentDescription = stringResource(
+                            if (isSearchMode) UiR.string.home_search else UiR.string.home_link
+                        ),
                         tint = if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 },
@@ -117,6 +131,14 @@ fun UrlInputCard(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = stringResource(UiR.string.home_clear),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else if (url.isEmpty() && !isLoading && onVoiceSearchClick != null) {
+                        IconButton(onClick = onVoiceSearchClick) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = stringResource(UiR.string.home_voice_search),
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -130,7 +152,7 @@ fun UrlInputCard(
                     unfocusedBorderColor = Color.Transparent
                 ),
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
+                    keyboardType = KeyboardType.Text,
                     imeAction = ImeAction.Search
                 ),
                 keyboardActions = KeyboardActions(
@@ -206,23 +228,93 @@ fun UrlInputCard(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = stringResource(UiR.string.home_fetching),
+                                text = stringResource(
+                                    if (isSearchMode) UiR.string.home_searching else UiR.string.home_fetching
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold
                             )
                         } else {
+                            val actionLabel = stringResource(
+                                if (isSearchMode) UiR.string.home_search else UiR.string.home_fetch
+                            )
                             Icon(
                                 imageVector = Icons.Rounded.Search,
-                                contentDescription = stringResource(UiR.string.home_fetch),
+                                contentDescription = actionLabel,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = stringResource(UiR.string.home_fetch),
+                                text = actionLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+                }
+            }
+
+            if (onSongSearchClick != null || (isSearchMode && url.isNotBlank() && onWebSearchClick != null)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onSongSearchClick != null) {
+                        FilterChip(
+                            selected = false,
+                            onClick = onSongSearchClick,
+                            enabled = enabled && !isLoading,
+                            shape = ChipShape,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(UiR.string.home_song_search),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                labelColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+                    }
+                    if (isSearchMode && url.isNotBlank() && onWebSearchClick != null) {
+                        FilterChip(
+                            selected = false,
+                            onClick = onWebSearchClick,
+                            enabled = enabled && !isLoading,
+                            shape = ChipShape,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Language,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(UiR.string.home_google_web_search),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                labelColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
                     }
                 }
             }

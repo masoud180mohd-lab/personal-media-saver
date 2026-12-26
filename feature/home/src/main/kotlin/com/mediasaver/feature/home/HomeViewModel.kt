@@ -5,13 +5,16 @@ import androidx.lifecycle.viewModelScope
 import com.mediasaver.core.common.FileNameSanitizer
 import com.mediasaver.core.common.PlatformDetector
 import com.mediasaver.core.common.UrlValidator
+import com.mediasaver.core.domain.search.MediaSearcher
 import com.mediasaver.core.domain.usecase.EnqueueDownloadUseCase
 import com.mediasaver.core.domain.usecase.GetSettingsUseCase
 import com.mediasaver.core.domain.usecase.ProcessUrlUseCase
 import com.mediasaver.core.domain.usecase.ResolveStreamsUseCase
+import com.mediasaver.core.domain.usecase.SearchMediaUseCase
 import com.mediasaver.core.model.DownloadStatus
 import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.PlatformId
+import com.mediasaver.core.model.SearchResultItem
 import com.mediasaver.core.model.companionAudio
 import com.mediasaver.core.model.StreamInfo
 import com.mediasaver.core.model.error.AppError
@@ -32,20 +35,42 @@ class HomeViewModel @Inject constructor(
     private val processUrlUseCase: ProcessUrlUseCase,
     private val resolveStreamsUseCase: ResolveStreamsUseCase,
     private val enqueueDownloadUseCase: EnqueueDownloadUseCase,
-    private val getSettingsUseCase: GetSettingsUseCase
+    private val getSettingsUseCase: GetSettingsUseCase,
+    private val searchMediaUseCase: SearchMediaUseCase
 ) : ViewModel() {
+
+    constructor(
+        processUrlUseCase: ProcessUrlUseCase,
+        resolveStreamsUseCase: ResolveStreamsUseCase,
+        enqueueDownloadUseCase: EnqueueDownloadUseCase,
+        getSettingsUseCase: GetSettingsUseCase
+    ) : this(
+        processUrlUseCase = processUrlUseCase,
+        resolveStreamsUseCase = resolveStreamsUseCase,
+        enqueueDownloadUseCase = enqueueDownloadUseCase,
+        getSettingsUseCase = getSettingsUseCase,
+        searchMediaUseCase = SearchMediaUseCase(
+            object : MediaSearcher {
+                override suspend fun search(query: String, limit: Int): Result<List<SearchResultItem>> =
+                    Result.success(emptyList())
+            }
+        )
+    )
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private var extraction: Job? = null
+    private var searchJob: Job? = null
     private var dismissedClipboardUrl: String? = null
 
     fun onUrlChange(newUrl: String) {
         if (newUrl == _uiState.value.urlInput) return
         extraction?.cancel()
+        searchJob?.cancel()
         val detected = PlatformDetector.detect(newUrl)
         val trimmedNew = newUrl.trim()
+        val shouldClearResults = trimmedNew.isEmpty() || detected != PlatformId.UNKNOWN || HomeUiState.looksLikeUrl(trimmedNew)
         _uiState.update {
             val matchedSuggestion = trimmedNew.isNotEmpty() && trimmedNew == it.clipboardSuggestionUrl
             if (matchedSuggestion) {
@@ -59,12 +84,90 @@ class HomeViewModel @Inject constructor(
                 selectedPlaylistVideoIds = emptySet(),
                 playlistEnqueueProgress = null,
                 isExtracting = false,
+                isSearching = false,
+                searchResults = if (shouldClearResults) emptyList() else it.searchResults,
+                lastSearchQuery = if (shouldClearResults) null else it.lastSearchQuery,
                 detectedPlatform = detected,
                 errorMessage = null,
                 clipboardSuggestionUrl = if (matchedSuggestion) null else it.clipboardSuggestionUrl,
                 clipboardSuggestionPlatform = if (matchedSuggestion) PlatformId.UNKNOWN else it.clipboardSuggestionPlatform
             )
         }
+    }
+
+    fun submitInput(rawInput: String? = null) {
+        val target = (rawInput ?: _uiState.value.urlInput).trim()
+        if (target.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Please enter a media link or search keywords.") }
+            return
+        }
+        val detected = PlatformDetector.detect(target)
+        if (detected != PlatformId.UNKNOWN || HomeUiState.looksLikeUrl(target)) {
+            processUrl(target)
+        } else {
+            searchMedia(target)
+        }
+    }
+
+    fun searchMedia(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Please enter a search query.") }
+            return
+        }
+        extraction?.cancel()
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    urlInput = trimmed,
+                    detectedPlatform = PlatformId.UNKNOWN,
+                    isExtracting = false,
+                    isSearching = true,
+                    errorMessage = null,
+                    mediaInfo = null,
+                    availableStreams = emptyList(),
+                    selectedStream = null,
+                    selectedPlaylistVideoIds = emptySet(),
+                    playlistEnqueueProgress = null,
+                    searchResults = emptyList(),
+                    lastSearchQuery = trimmed
+                )
+            }
+            val result = searchMediaUseCase(trimmed)
+            result.onSuccess { items ->
+                _uiState.update {
+                    it.copy(
+                        isSearching = false,
+                        searchResults = items,
+                        errorMessage = if (items.isEmpty()) "No matching videos or songs found." else null
+                    )
+                }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        isSearching = false,
+                        searchResults = emptyList(),
+                        errorMessage = error.localizedMessage ?: "Search failed. Check your connection and try again."
+                    )
+                }
+            }
+        }
+    }
+
+    fun onSelectSearchResult(item: SearchResultItem) {
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                urlInput = item.url,
+                detectedPlatform = item.platform,
+                isSearching = false,
+                searchResults = emptyList(),
+                lastSearchQuery = null,
+                errorMessage = null
+            )
+        }
+        processUrl(item.url)
     }
 
     fun onClipboardTextDetected(rawText: String?) {

@@ -2,6 +2,7 @@ package com.mediasaver.di
 
 import com.mediasaver.core.domain.platform.PlatformAdapter
 import com.mediasaver.core.domain.platform.PlatformResolver
+import com.mediasaver.core.domain.search.MediaSearcher
 import com.mediasaver.platform.facebook.FacebookAdapter
 import com.mediasaver.platform.instagram.InstagramAdapter
 import com.mediasaver.platform.pinterest.PinterestAdapter
@@ -10,6 +11,7 @@ import com.mediasaver.platform.tiktok.TikTokAdapter
 import com.mediasaver.platform.twitter.TwitterAdapter
 import com.mediasaver.platform.whatsapp.WhatsAppAdapter
 import com.mediasaver.platform.youtube.YouTubeAdapter
+import com.mediasaver.platform.youtube.YouTubeMediaSearcher
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -47,4 +49,10 @@ object PlatformModule {
             redditAdapter
         )
     }
+
+    @Provides
+    @Singleton
+    fun provideMediaSearcher(
+        youTubeMediaSearcher: YouTubeMediaSearcher
+    ): MediaSearcher = youTubeMediaSearcher
 }

@@ -428,4 +428,73 @@ class HomeViewModelTest {
         assertEquals("https://youtube.com/watch?v=another12345", vm.uiState.value.urlInput)
         assertEquals("Me at the zoo", vm.uiState.value.mediaInfo?.title)
     }
+
+    @Test
+    fun `submitInput routes keywords to search and URLs to extraction, selecting result opens preview`() {
+        val sampleResult = SearchResultItem(
+            id = "jNQXAC9IVRw",
+            platform = PlatformId.YOUTUBE,
+            title = "Me at the zoo",
+            author = "jawed",
+            durationSeconds = 19,
+            url = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        )
+        var searchedQuery: String? = null
+        var extractedUrl: String? = null
+        val adapter = object : PlatformAdapter {
+            override val platformId = PlatformId.YOUTUBE
+            override val platformName = "YouTube"
+            override fun canHandle(url: String) = url.contains("youtube.com")
+            override suspend fun extractMediaInfo(url: String): Result<MediaInfo> {
+                extractedUrl = url
+                return Result.success(MediaInfo("jNQXAC9IVRw", PlatformId.YOUTUBE, "Me at the zoo", sourceUrl = url))
+            }
+            override suspend fun resolveStreams(mediaId: String) = Result.success(
+                listOf(StreamInfo("https://cdn.example/video.mp4", quality = "720p", format = "mp4"))
+            )
+            override suspend fun healthCheck() = AdapterStatus.OPERATIONAL
+        }
+        val searcher = object : com.mediasaver.core.domain.search.MediaSearcher {
+            override suspend fun search(query: String, limit: Int): Result<List<SearchResultItem>> {
+                searchedQuery = query
+                return Result.success(listOf(sampleResult))
+            }
+        }
+        val resolver = PlatformResolver(listOf(adapter))
+        val vm = HomeViewModel(
+            processUrlUseCase = ProcessUrlUseCase(resolver),
+            resolveStreamsUseCase = ResolveStreamsUseCase(resolver),
+            enqueueDownloadUseCase = EnqueueDownloadUseCase(downloads),
+            getSettingsUseCase = GetSettingsUseCase(settings),
+            searchMediaUseCase = SearchMediaUseCase(searcher)
+        )
+
+        vm.onUrlChange("Surah Al-Fatihah")
+        assertTrue(vm.uiState.value.isKeywordQuery)
+        vm.submitInput()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("Surah Al-Fatihah", searchedQuery)
+        assertNull(extractedUrl)
+        assertEquals(listOf(sampleResult), vm.uiState.value.searchResults)
+
+        vm.onSelectSearchResult(sampleResult)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(sampleResult.url, extractedUrl)
+        assertEquals(sampleResult.url, vm.uiState.value.urlInput)
+        assertTrue(vm.uiState.value.searchResults.isEmpty())
+        assertEquals("Me at the zoo", vm.uiState.value.mediaInfo?.title)
+
+        // Direct URL skips search and goes straight to extraction
+        searchedQuery = null
+        extractedUrl = null
+        vm.onUrlChange("https://www.youtube.com/watch?v=direct12345")
+        assertFalse(vm.uiState.value.isKeywordQuery)
+        vm.submitInput()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(searchedQuery)
+        assertEquals("https://www.youtube.com/watch?v=direct12345", extractedUrl)
+    }
 }

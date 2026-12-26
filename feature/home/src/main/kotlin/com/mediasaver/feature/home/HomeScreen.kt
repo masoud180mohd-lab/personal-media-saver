@@ -1,14 +1,21 @@
 package com.mediasaver.feature.home
 
+import android.app.Activity
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -28,12 +35,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import com.mediasaver.core.model.SearchResultItem
+import com.mediasaver.core.ui.theme.ThumbShape
+import kotlinx.coroutines.launch
 import com.mediasaver.core.common.FileNameSanitizer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -105,6 +122,24 @@ fun HomeScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val windowInfo = LocalWindowInfo.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val voiceUnavailableMsg = stringResource(UiR.string.home_voice_unavailable)
+    val voicePromptMsg = stringResource(UiR.string.home_voice_prompt)
+    val songSearchUnavailableMsg = stringResource(UiR.string.home_song_search_unavailable)
+
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                viewModel.searchMedia(spoken)
+            }
+        }
+    }
 
     LaunchedEffect(windowInfo.isWindowFocused) {
         if (windowInfo.isWindowFocused) {
@@ -146,7 +181,32 @@ fun HomeScreen(
         onUrlChange = { viewModel.onUrlChange(it) },
         onProcessUrl = {
             keyboardController?.hide()
-            viewModel.processUrl()
+            viewModel.submitInput()
+        },
+        onVoiceSearch = {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, voicePromptMsg)
+            }
+            val launched = runCatching { voiceSearchLauncher.launch(intent) }.isSuccess
+            if (!launched) {
+                coroutineScope.launch { snackbarHostState.showSnackbar(voiceUnavailableMsg) }
+            }
+        },
+        onSongSearch = {
+            if (!launchGoogleSongSearch(context)) {
+                coroutineScope.launch { snackbarHostState.showSnackbar(songSearchUnavailableMsg) }
+            }
+        },
+        onWebSearch = {
+            val q = uiState.urlInput.trim()
+            if (q.isNotBlank()) {
+                launchGoogleWebSearch(context, q)
+            }
+        },
+        onSelectSearchResult = { item ->
+            keyboardController?.hide()
+            viewModel.onSelectSearchResult(item)
         },
         onPaste = {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -210,7 +270,11 @@ fun HomeScreenContent(
     onToggleNumberPlaylistEpisodes: (Boolean) -> Unit = {},
     onStartPlaylistBatchDownload: () -> Unit = {},
     onAcceptClipboardSuggestion: () -> Unit = {},
-    onDismissClipboardSuggestion: () -> Unit = {}
+    onDismissClipboardSuggestion: () -> Unit = {},
+    onVoiceSearch: (() -> Unit)? = null,
+    onSongSearch: (() -> Unit)? = null,
+    onWebSearch: (() -> Unit)? = null,
+    onSelectSearchResult: (SearchResultItem) -> Unit = {}
 ) {
     val isReduceMotion = rememberIsReduceMotionEnabled()
     val haptic = LocalHapticFeedback.current
@@ -266,15 +330,19 @@ fun HomeScreenContent(
                 }
             }
 
-            // UrlInputCard
+            // UrlInputCard (Unified Link & Search Bar)
             UrlInputCard(
                 url = uiState.urlInput,
                 onUrlChange = onUrlChange,
                 detectedPlatform = uiState.detectedPlatform,
-                isLoading = uiState.isExtracting,
+                isLoading = uiState.isExtracting || uiState.isSearching,
                 onPasteClick = onPaste,
                 onFetchClick = onProcessUrl,
-                onClearClick = { onUrlChange("") }
+                onClearClick = { onUrlChange("") },
+                isSearchMode = uiState.isKeywordQuery,
+                onVoiceSearchClick = onVoiceSearch,
+                onSongSearchClick = onSongSearch,
+                onWebSearchClick = onWebSearch
             )
 
             // Inline ErrorState (NOT full-width red banner)
@@ -289,6 +357,21 @@ fun HomeScreenContent(
                         onRetry = { onProcessUrl() }
                     )
                 }
+            }
+
+            // In-app Search Results
+            AnimatedVisibility(
+                visible = uiState.searchResults.isNotEmpty(),
+                enter = if (isReduceMotion) fadeIn() else fadeIn() + expandVertically(),
+                exit = if (isReduceMotion) fadeOut() else fadeOut() + shrinkVertically()
+            ) {
+                SearchResultsSection(
+                    results = uiState.searchResults,
+                    onSelectResult = { item ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectSearchResult(item)
+                    }
+                )
             }
 
             // Media Preview Card + Quality Chips + Pill Download Button
@@ -883,6 +966,149 @@ private fun PlaylistSelectionCard(
             }
         }
     }
+}
+
+@Composable
+private fun SearchResultsSection(
+    results: List<SearchResultItem>,
+    onSelectResult: (SearchResultItem) -> Unit
+) {
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(UiR.string.home_search_results_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = stringResource(UiR.string.home_search_results_count, results.size),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        results.forEach { item ->
+            Card(
+                shape = CardShape,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelectResult(item) }
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        shape = CardShape
+                    )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(96.dp)
+                            .height(54.dp)
+                            .clip(ThumbShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        SubcomposeAsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(item.thumbnailUrl)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            error = {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val meta = buildString {
+                            item.author?.takeIf { it.isNotBlank() }?.let { append(it) }
+                            item.durationSeconds?.takeIf { it > 0 }?.let { duration ->
+                                if (isNotEmpty()) append(" • ")
+                                append(formatPlaylistDuration(duration))
+                            }
+                        }
+                        if (meta.isNotEmpty()) {
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = stringResource(UiR.string.home_download),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun launchGoogleSongSearch(context: Context): Boolean {
+    val candidates = listOf(
+        Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH").apply {
+            setPackage("com.google.android.googlequicksearchbox")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        },
+        Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        },
+        Intent(RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE).apply {
+            setPackage("com.google.android.googlequicksearchbox")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    )
+    for (intent in candidates) {
+        if (runCatching { context.startActivity(intent) }.isSuccess) {
+            return true
+        }
+    }
+    return false
+}
+
+private fun launchGoogleWebSearch(context: Context, query: String): Boolean {
+    val uri = Uri.parse("https://www.google.com/search?q=${Uri.encode(query.trim())}")
+    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return runCatching { context.startActivity(intent) }.isSuccess
 }
 
 private fun formatPlaylistDuration(seconds: Int): String {
