@@ -710,4 +710,81 @@ class HomeViewModelTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(vm.uiState.value.recentSearches.isEmpty())
     }
+
+    @Test
+    fun `handleBackNavigation restores search results from preview, then clears to clean Home`() {
+        val sampleResult = SearchResultItem(
+            id = "bk1",
+            platform = PlatformId.YOUTUBE,
+            title = "Back Test Lecture",
+            author = "Teacher",
+            durationSeconds = 300,
+            url = "https://www.youtube.com/watch?v=bk1"
+        )
+        val sampleMedia = MediaInfo(
+            id = "bk1",
+            platform = PlatformId.YOUTUBE,
+            title = "Back Test Lecture",
+            author = "Teacher",
+            sourceUrl = sampleResult.url
+        )
+        val adapter = object : PlatformAdapter {
+            override val platformId = PlatformId.YOUTUBE
+            override val platformName = "YouTube"
+            override fun canHandle(url: String) = true
+            override suspend fun extractMediaInfo(url: String) = Result.success(sampleMedia)
+            override suspend fun resolveStreams(mediaId: String) = Result.success(
+                listOf(StreamInfo(url = "https://cdn.example/bk1.mp4", quality = "720p", format = "mp4"))
+            )
+            override suspend fun healthCheck() = AdapterStatus.OPERATIONAL
+        }
+        val searcher = object : com.mediasaver.core.domain.search.MediaSearcher {
+            override suspend fun search(query: String, limit: Int) = Result.success(listOf(sampleResult))
+            override suspend fun searchPage(
+                query: String,
+                filter: SearchFilter,
+                pageToken: String?,
+                limit: Int
+            ) = Result.success(SearchPage(listOf(sampleResult), nextPageToken = "next_tok"))
+        }
+        val resolver = PlatformResolver(listOf(adapter))
+        val vm = HomeViewModel(
+            processUrlUseCase = ProcessUrlUseCase(resolver),
+            resolveStreamsUseCase = ResolveStreamsUseCase(resolver),
+            enqueueDownloadUseCase = EnqueueDownloadUseCase(downloads),
+            getSettingsUseCase = GetSettingsUseCase(settings),
+            searchMediaUseCase = SearchMediaUseCase(searcher)
+        )
+
+        // Clean Home does not consume Back
+        assertFalse(vm.uiState.value.hasBackDestination)
+        assertFalse(vm.handleBackNavigation())
+
+        // Search -> select result -> preview loaded
+        vm.searchMedia("quran")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(sampleResult), vm.uiState.value.searchResults)
+
+        vm.onSelectSearchResult(sampleResult)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("bk1", vm.uiState.value.mediaInfo?.id)
+        assertTrue(vm.uiState.value.searchResults.isEmpty())
+
+        // First Back restores search results and query
+        assertTrue(vm.handleBackNavigation())
+        assertNull(vm.uiState.value.mediaInfo)
+        assertEquals("quran", vm.uiState.value.lastSearchQuery)
+        assertEquals("quran", vm.uiState.value.urlInput)
+        assertEquals("next_tok", vm.uiState.value.nextSearchPageToken)
+        assertEquals(listOf(sampleResult), vm.uiState.value.searchResults)
+
+        // Second Back returns to clean Home
+        assertTrue(vm.handleBackNavigation())
+        assertFalse(vm.uiState.value.hasBackDestination)
+        assertTrue(vm.uiState.value.searchResults.isEmpty())
+        assertEquals("", vm.uiState.value.urlInput)
+
+        // Third Back yields to double-back exit guard
+        assertFalse(vm.handleBackNavigation())
+    }
 }

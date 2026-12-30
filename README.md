@@ -1,4 +1,4 @@
-# Personal Media Saver (`v1.5.1`)
+# Personal Media Saver (`v1.5.2`)
 
 A private, local-first, zero-backend Android media-saving and offline library utility built with modern Android architecture.
 

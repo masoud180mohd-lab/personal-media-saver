@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.speech.RecognizerIntent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -213,6 +214,11 @@ fun HomeScreen(
             )
         }
         viewModel.consumePendingOnlinePlayback()
+    }
+
+    BackHandler(enabled = uiState.hasBackDestination) {
+        keyboardController?.hide()
+        viewModel.handleBackNavigation()
     }
 
     HomeScreenContent(

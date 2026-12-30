@@ -383,4 +383,5 @@
     <string name="vault_restore_to_gallery">Restore to Gallery</string>
     <string name="vault_auth_title">Unlock Private Vault</string>
     <string name="vault_auth_subtitle">Verify your identity to view private media</string>
+    <string name="nav_press_back_again_exit">Press back again to exit</string>
 </resources>

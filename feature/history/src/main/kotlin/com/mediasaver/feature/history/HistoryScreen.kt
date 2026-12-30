@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -355,6 +356,23 @@ fun HistoryScreenContent(
     var editTagsTargetTask by remember { mutableStateOf<DownloadTask?>(null) }
 
     val haptic = LocalHapticFeedback.current
+
+    val canHandleHistoryBack = uiState.isSelectionMode ||
+        searchQuery.isNotBlank() ||
+        (uiState.isVaultMode && uiState.isVaultUnlocked) ||
+        uiState.activePlaylistId != null ||
+        selectedPlatform != null ||
+        uiState.mediaTypeFilter != HistoryMediaTypeFilter.ALL
+    BackHandler(enabled = canHandleHistoryBack) {
+        when {
+            uiState.isSelectionMode -> onClearSelection()
+            searchQuery.isNotBlank() -> searchQuery = ""
+            uiState.isVaultMode && uiState.isVaultUnlocked -> onToggleVaultMode()
+            uiState.activePlaylistId != null -> onSelectPlaylist(null)
+            selectedPlatform != null -> selectedPlatform = null
+            uiState.mediaTypeFilter != HistoryMediaTypeFilter.ALL -> onSetMediaTypeFilter(HistoryMediaTypeFilter.ALL)
+        }
+    }
 
     // Filter and sort items
     val filteredItems = remember(

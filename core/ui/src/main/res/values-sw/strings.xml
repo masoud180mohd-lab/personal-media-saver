@@ -383,4 +383,5 @@
     <string name="vault_restore_to_gallery">Rejesha Galeria</string>
     <string name="vault_auth_title">Fungua Vault ya Siri</string>
     <string name="vault_auth_subtitle">Thibitisha utambulisho wako ili kuona faili za siri</string>
+    <string name="nav_press_back_again_exit">Bonyeza nyuma tena ili kutoka</string>
 </resources>

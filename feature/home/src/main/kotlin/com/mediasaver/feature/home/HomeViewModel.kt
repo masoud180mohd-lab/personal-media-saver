@@ -88,11 +88,19 @@ class HomeViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    private data class SavedSearchSnapshot(
+        val query: String,
+        val results: List<SearchResultItem>,
+        val nextPageToken: String?,
+        val filter: SearchFilter
+    )
+
     private var extraction: Job? = null
     private var searchJob: Job? = null
     private var loadMoreJob: Job? = null
     private var previewJob: Job? = null
     private var dismissedClipboardUrl: String? = null
+    private var savedSearchSnapshot: SavedSearchSnapshot? = null
 
     init {
         viewModelScope.launch {
@@ -110,6 +118,9 @@ class HomeViewModel @Inject constructor(
         val detected = PlatformDetector.detect(newUrl)
         val trimmedNew = newUrl.trim()
         val shouldClearResults = trimmedNew.isEmpty() || detected != PlatformId.UNKNOWN || HomeUiState.looksLikeUrl(trimmedNew)
+        if (trimmedNew.isEmpty()) {
+            savedSearchSnapshot = null
+        }
         _uiState.update {
             val matchedSuggestion = trimmedNew.isNotEmpty() && trimmedNew == it.clipboardSuggestionUrl
             if (matchedSuggestion) {
@@ -159,6 +170,7 @@ class HomeViewModel @Inject constructor(
         extraction?.cancel()
         searchJob?.cancel()
         loadMoreJob?.cancel()
+        savedSearchSnapshot = null
         searchJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -259,6 +271,15 @@ class HomeViewModel @Inject constructor(
     }
 
     fun onSelectSearchResult(item: SearchResultItem) {
+        val current = _uiState.value
+        if (current.searchResults.isNotEmpty()) {
+            savedSearchSnapshot = SavedSearchSnapshot(
+                query = current.lastSearchQuery ?: current.urlInput,
+                results = current.searchResults,
+                nextPageToken = current.nextSearchPageToken,
+                filter = current.searchFilter
+            )
+        }
         searchJob?.cancel()
         loadMoreJob?.cancel()
         previewJob?.cancel()
@@ -674,6 +695,88 @@ class HomeViewModel @Inject constructor(
                 playlistEnqueueProgress = null
             )
         }
+    }
+
+    /**
+     * Handles the Android Back button/gesture on Home:
+     * preview/extraction -> restores prior search results (or clean Home),
+     * search results / query / error -> clean Home,
+     * clean Home -> returns `false` so the app shell can show the double-back exit guard.
+     */
+    fun handleBackNavigation(): Boolean {
+        val s = _uiState.value
+        if (s.mediaInfo != null || s.isExtracting || s.loadingPlaybackItemId != null) {
+            extraction?.cancel()
+            previewJob?.cancel()
+            val snapshot = savedSearchSnapshot
+            savedSearchSnapshot = null
+            if (snapshot != null) {
+                _uiState.update {
+                    it.copy(
+                        urlInput = snapshot.query,
+                        detectedPlatform = PlatformId.UNKNOWN,
+                        searchResults = snapshot.results,
+                        lastSearchQuery = snapshot.query,
+                        nextSearchPageToken = snapshot.nextPageToken,
+                        searchFilter = snapshot.filter,
+                        mediaInfo = null,
+                        availableStreams = emptyList(),
+                        selectedStream = null,
+                        selectedPlaylistVideoIds = emptySet(),
+                        playlistEnqueueProgress = null,
+                        isExtracting = false,
+                        loadingPlaybackItemId = null,
+                        errorMessage = null
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        urlInput = "",
+                        detectedPlatform = PlatformId.UNKNOWN,
+                        mediaInfo = null,
+                        availableStreams = emptyList(),
+                        selectedStream = null,
+                        selectedPlaylistVideoIds = emptySet(),
+                        playlistEnqueueProgress = null,
+                        isExtracting = false,
+                        loadingPlaybackItemId = null,
+                        errorMessage = null
+                    )
+                }
+            }
+            return true
+        }
+
+        if (s.hasBackDestination) {
+            searchJob?.cancel()
+            loadMoreJob?.cancel()
+            extraction?.cancel()
+            previewJob?.cancel()
+            savedSearchSnapshot = null
+            _uiState.update {
+                it.copy(
+                    urlInput = "",
+                    detectedPlatform = PlatformId.UNKNOWN,
+                    isExtracting = false,
+                    isSearching = false,
+                    isLoadingMoreSearch = false,
+                    searchResults = emptyList(),
+                    lastSearchQuery = null,
+                    nextSearchPageToken = null,
+                    loadingPlaybackItemId = null,
+                    mediaInfo = null,
+                    availableStreams = emptyList(),
+                    selectedStream = null,
+                    selectedPlaylistVideoIds = emptySet(),
+                    playlistEnqueueProgress = null,
+                    errorMessage = null
+                )
+            }
+            return true
+        }
+
+        return false
     }
 
     fun onTogglePlaylistVideo(videoId: String) {

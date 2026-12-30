@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -73,6 +74,7 @@ import com.mediasaver.feature.home.HomeScreen
 import com.mediasaver.feature.settings.SettingsScreen
 import com.mediasaver.feature.status.StatusBrowserScreen
 import com.mediasaver.ui.navigation.Screen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -112,6 +114,25 @@ fun MediaSaverApp(
     val isSettingsOpen = currentRoute == Screen.Settings.route
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    var awaitingSecondBackExit by remember { mutableStateOf(false) }
+    val pressBackAgainToast = stringResource(UiR.string.nav_press_back_again_exit)
+
+    LaunchedEffect(awaitingSecondBackExit) {
+        if (awaitingSecondBackExit) {
+            delay(2_000L)
+            awaitingSecondBackExit = false
+        }
+    }
+
+    BackHandler(
+        enabled = currentRoute == Screen.Home.route &&
+            !showFullAudioPlayer &&
+            !(playbackState.hasActiveItem && playbackState.isVideo) &&
+            !awaitingSecondBackExit
+    ) {
+        awaitingSecondBackExit = true
+        Toast.makeText(context, pressBackAgainToast, Toast.LENGTH_SHORT).show()
+    }
     val downloadQueuedToast = stringResource(UiR.string.player_download_queued)
     val duplicateToast = stringResource(UiR.string.home_duplicate_item)
     val muxErrorToast = stringResource(UiR.string.error_muxing_failed)

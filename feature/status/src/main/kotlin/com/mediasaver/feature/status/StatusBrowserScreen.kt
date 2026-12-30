@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -195,6 +196,11 @@ fun StatusBrowserScreenContent(
         displayedStatuses.filter { !it.isSaved }
     }
     val selectionActive = isSelectionMode || selectedStatusIds.isNotEmpty()
+
+    BackHandler(enabled = selectionActive) {
+        selectedStatusIds = emptySet()
+        isSelectionMode = false
+    }
 
     LaunchedEffect(uiState.statuses) {
         val availableUnsavedIds = uiState.statuses.asSequence()

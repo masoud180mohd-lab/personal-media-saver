@@ -58,6 +58,17 @@ data class HomeUiState(
             return !looksLikeUrl(trimmed)
         }
 
+    val hasBackDestination: Boolean
+        get() = mediaInfo != null ||
+            isExtracting ||
+            isSearching ||
+            isLoadingMoreSearch ||
+            loadingPlaybackItemId != null ||
+            searchResults.isNotEmpty() ||
+            lastSearchQuery != null ||
+            urlInput.isNotBlank() ||
+            errorMessage != null
+
     companion object {
         fun looksLikeUrl(input: String): Boolean {
             val trimmed = input.trim()
