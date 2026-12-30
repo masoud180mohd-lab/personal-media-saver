@@ -342,31 +342,48 @@ fun SettingsScreenContent(
                         subtitle = stringResource(UiR.string.settings_theme_subtitle)
                     )
 
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        ThemePillOption(
-                            label = stringResource(UiR.string.settings_theme_system),
-                            icon = Icons.Rounded.Palette,
-                            isSelected = uiState.settings.themeMode == ThemeMode.SYSTEM,
-                            onClick = { onUpdateThemeMode(ThemeMode.SYSTEM) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ThemePillOption(
-                            label = stringResource(UiR.string.settings_theme_light),
-                            icon = Icons.Rounded.LightMode,
-                            isSelected = uiState.settings.themeMode == ThemeMode.LIGHT,
-                            onClick = { onUpdateThemeMode(ThemeMode.LIGHT) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ThemePillOption(
-                            label = stringResource(UiR.string.settings_theme_dark),
-                            icon = Icons.Rounded.DarkMode,
-                            isSelected = uiState.settings.themeMode == ThemeMode.DARK,
-                            onClick = { onUpdateThemeMode(ThemeMode.DARK) },
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ThemePillOption(
+                                label = stringResource(UiR.string.settings_theme_system),
+                                icon = Icons.Rounded.Palette,
+                                isSelected = uiState.settings.themeMode == ThemeMode.SYSTEM,
+                                onClick = { onUpdateThemeMode(ThemeMode.SYSTEM) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ThemePillOption(
+                                label = stringResource(UiR.string.settings_theme_light),
+                                icon = Icons.Rounded.LightMode,
+                                isSelected = uiState.settings.themeMode == ThemeMode.LIGHT,
+                                onClick = { onUpdateThemeMode(ThemeMode.LIGHT) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ThemePillOption(
+                                label = stringResource(UiR.string.settings_theme_dark),
+                                icon = Icons.Rounded.DarkMode,
+                                isSelected = uiState.settings.themeMode == ThemeMode.DARK,
+                                onClick = { onUpdateThemeMode(ThemeMode.DARK) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ThemePillOption(
+                                label = stringResource(UiR.string.settings_theme_amoled),
+                                icon = Icons.Rounded.DarkMode,
+                                isSelected = uiState.settings.themeMode == ThemeMode.AMOLED,
+                                onClick = { onUpdateThemeMode(ThemeMode.AMOLED) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))

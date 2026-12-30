@@ -15,6 +15,7 @@ interface PlaybackPositionStore {
     fun getPositionMs(itemId: String): Long
     fun savePositionMs(itemId: String, positionMs: Long, durationMs: Long)
     fun clearPosition(itemId: String)
+    fun getMostRecentEntry(): Pair<String, Long>? = null
     fun getPlaybackSpeed(): Float
     fun savePlaybackSpeed(speed: Float)
 }
@@ -59,6 +60,21 @@ class SharedPreferencesPlaybackPositionStore(
             .remove("$POS_PREFIX$itemId")
             .remove("$TS_PREFIX$itemId")
             .apply()
+    }
+
+    override fun getMostRecentEntry(): Pair<String, Long>? {
+        return prefs.all.entries
+            .asSequence()
+            .filter { it.key.startsWith(TS_PREFIX) }
+            .mapNotNull { entry ->
+                val id = entry.key.removePrefix(TS_PREFIX).takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val ts = (entry.value as? Number)?.toLong() ?: return@mapNotNull null
+                val pos = prefs.getLong("$POS_PREFIX$id", 0L).coerceAtLeast(0L)
+                if (pos < MIN_RESUME_MS) return@mapNotNull null
+                Triple(id, pos, ts)
+            }
+            .maxByOrNull { it.third }
+            ?.let { it.first to it.second }
     }
 
     override fun getPlaybackSpeed(): Float {

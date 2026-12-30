@@ -570,6 +570,8 @@ class HomeViewModelTest {
         assertTrue(req!!.isVideo)
         assertEquals(dash360.url, req.task.filePath)
         assertEquals(audio128.url, req.companionAudioUrl)
+        assertEquals(dash360, req.activeStream)
+        assertEquals(listOf(dash360, dash1080, audio128), req.availableStreams)
     }
 
     @Test
@@ -627,5 +629,85 @@ class HomeViewModelTest {
         shadowOf(Looper.getMainLooper()).idle()
         vm.playCurrentMediaPreview()
         assertEquals(progStream.url, vm.uiState.value.pendingOnlinePlayback?.task?.filePath)
+    }
+
+    @Test
+    fun `search filters, pagination deduplication, and recent search history work end to end`() {
+        val historyFlow = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+        val fakeHistory = object : com.mediasaver.core.domain.repository.SearchHistoryRepository {
+            override val recentQueries = historyFlow
+            override suspend fun recordQuery(query: String) {
+                historyFlow.value = (listOf(query) + historyFlow.value.filterNot { it == query }).take(12)
+            }
+            override suspend fun removeQuery(query: String) {
+                historyFlow.value = historyFlow.value.filterNot { it == query }
+            }
+            override suspend fun clearHistory() {
+                historyFlow.value = emptyList()
+            }
+        }
+        val item1 = SearchResultItem("vid1", PlatformId.YOUTUBE, "One", "A", durationSeconds = 120, url = "https://www.youtube.com/watch?v=vid1")
+        val item2 = SearchResultItem("vid2", PlatformId.YOUTUBE, "Two", "B", durationSeconds = 180, url = "https://www.youtube.com/watch?v=vid2")
+        val recordedCalls = mutableListOf<Triple<String, SearchFilter, String?>>()
+
+        val searcher = object : com.mediasaver.core.domain.search.MediaSearcher {
+            override suspend fun search(query: String, limit: Int) = Result.success(emptyList<SearchResultItem>())
+            override suspend fun searchPage(
+                query: String,
+                filter: SearchFilter,
+                pageToken: String?,
+                limit: Int
+            ): Result<SearchPage> {
+                recordedCalls.add(Triple(query, filter, pageToken))
+                return if (pageToken == null) {
+                    Result.success(SearchPage(listOf(item1), nextPageToken = "tok_page_2"))
+                } else {
+                    Result.success(SearchPage(listOf(item1, item2), nextPageToken = null))
+                }
+            }
+        }
+        val adapter = object : PlatformAdapter {
+            override val platformId = PlatformId.YOUTUBE
+            override val platformName = "YouTube"
+            override fun canHandle(url: String) = true
+            override suspend fun extractMediaInfo(url: String) = Result.failure<MediaInfo>(IllegalStateException())
+            override suspend fun resolveStreams(mediaId: String) = Result.success(emptyList<StreamInfo>())
+            override suspend fun healthCheck() = AdapterStatus.OPERATIONAL
+        }
+        val resolver = PlatformResolver(listOf(adapter))
+        val vm = HomeViewModel(
+            processUrlUseCase = ProcessUrlUseCase(resolver),
+            resolveStreamsUseCase = ResolveStreamsUseCase(resolver),
+            enqueueDownloadUseCase = EnqueueDownloadUseCase(downloads),
+            getSettingsUseCase = GetSettingsUseCase(settings),
+            searchMediaUseCase = SearchMediaUseCase(searcher),
+            searchHistoryRepository = fakeHistory
+        )
+
+        vm.searchMedia("nasheed")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("nasheed"), vm.uiState.value.recentSearches)
+        assertEquals(listOf(item1), vm.uiState.value.searchResults)
+        assertEquals("tok_page_2", vm.uiState.value.nextSearchPageToken)
+
+        vm.loadMoreSearchResults()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(item1, item2), vm.uiState.value.searchResults)
+        assertNull(vm.uiState.value.nextSearchPageToken)
+
+        vm.onSelectSearchFilter(SearchFilter.SHORT)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(SearchFilter.SHORT, vm.uiState.value.searchFilter)
+        assertEquals(Triple("nasheed", SearchFilter.SHORT, null), recordedCalls.last())
+
+        vm.onRemoveRecentSearch("nasheed")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(vm.uiState.value.recentSearches.isEmpty())
+
+        vm.searchMedia("darsa")
+        shadowOf(Looper.getMainLooper()).idle()
+        vm.onClearRecentSearches()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(vm.uiState.value.recentSearches.isEmpty())
     }
 }

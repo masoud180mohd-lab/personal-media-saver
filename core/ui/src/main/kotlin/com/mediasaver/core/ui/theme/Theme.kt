@@ -76,13 +76,28 @@ private val LightColorScheme = lightColorScheme(
     outlineVariant = LightOutlineVariant
 )
 
+private val AmoledColorScheme = DarkColorScheme.copy(
+    background = AmoledBackground,
+    surface = AmoledSurface,
+    surfaceVariant = AmoledSurfaceContainerHigh,
+    surfaceContainerLowest = AmoledSurfaceContainerLowest,
+    surfaceContainerLow = AmoledSurfaceContainerLow,
+    surfaceContainer = AmoledSurfaceContainer,
+    surfaceContainerHigh = AmoledSurfaceContainerHigh,
+    surfaceContainerHighest = AmoledSurfaceContainerHighest,
+    surfaceBright = AmoledSurfaceBright,
+    outlineVariant = AmoledOutlineVariant
+)
+
 @Composable
 fun MediaSaverTheme(
     darkTheme: Boolean = true,
+    amoledBlack: Boolean = false,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
+        amoledBlack && darkTheme -> AmoledColorScheme
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

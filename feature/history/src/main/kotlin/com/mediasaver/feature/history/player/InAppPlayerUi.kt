@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.media.AudioManager
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.Window
@@ -16,7 +17,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,19 +44,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -70,6 +85,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -89,7 +105,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -110,6 +128,8 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.mediasaver.core.model.PlaybackState
 import com.mediasaver.core.model.SUPPORTED_PLAYBACK_SPEEDS
+import com.mediasaver.core.model.StreamInfo
+import com.mediasaver.core.model.companionAudio
 import com.mediasaver.core.model.formatPlaybackTime
 import com.mediasaver.core.ui.R as UiR
 import com.mediasaver.core.ui.theme.CardShape
@@ -118,13 +138,15 @@ import com.mediasaver.core.ui.theme.ThumbShape
 import com.mediasaver.core.ui.util.rememberIsReduceMotionEnabled
 import com.mediasaver.core.ui.util.rememberMediaCoverModel
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
-private val MiniPlayerShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
 private val HudPillShape = RoundedCornerShape(8.dp)
-private val GlassFill = Color.Black.copy(alpha = 0.44f)
-private val GlassBorder = Color.White.copy(alpha = 0.22f)
+private val GlassFill = Color.Black.copy(alpha = 0.48f)
+private val GlassBorder = Color.White.copy(alpha = 0.24f)
 private val StreamAccent = Color(0xFF38BDF8)
 private val OfflineAccent = Color(0xFF34D399)
+private val SLEEP_PRESET_MINUTES = listOf(15, 30, 45, 60)
+private val QUALITY_HEIGHT_REGEX = Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE)
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -146,6 +168,39 @@ private fun Window?.setSystemBarsVisible(visible: Boolean) {
     }
 }
 
+private enum class GestureHudKind {
+    BRIGHTNESS,
+    VOLUME,
+    REWIND,
+    FORWARD
+}
+
+private data class GestureHudState(
+    val kind: GestureHudKind,
+    val percent: Int = 0
+)
+
+/**
+ * Borderless video surface rendered directly in the Activity root when in Picture-in-Picture mode.
+ */
+@Composable
+fun PipVideoSurface(
+    aspectRatio: Float,
+    onAttachSurface: (SurfaceHolder?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = Color.Black
+    ) {
+        VideoSurfaceView(
+            aspectRatio = aspectRatio,
+            fillScreen = false,
+            onAttachSurface = onAttachSurface
+        )
+    }
+}
+
 @Composable
 fun MiniAudioPlayerBar(
     state: PlaybackState,
@@ -161,6 +216,7 @@ fun MiniAudioPlayerBar(
         0f
     }
 
+    // Keep rectangular Surface without shape/border/shadowElevation to avoid Robolectric click dispatch bugs.
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -288,7 +344,11 @@ fun FullAudioPlayerSheet(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
-    onOpenExternal: () -> Unit
+    onOpenExternal: () -> Unit,
+    onDownloadCurrent: (() -> Unit)? = null,
+    onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
+    onSetSleepAtEndOfMedia: (() -> Unit)? = null,
+    onCancelSleepTimer: (() -> Unit)? = null
 ) {
     if (state.currentItem == null) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -307,7 +367,11 @@ fun FullAudioPlayerSheet(
             onPrevious = onPrevious,
             onNext = onNext,
             onSelectSpeed = onSelectSpeed,
-            onOpenExternal = onOpenExternal
+            onOpenExternal = onOpenExternal,
+            onDownloadCurrent = onDownloadCurrent,
+            onSetSleepTimerMinutes = onSetSleepTimerMinutes,
+            onSetSleepAtEndOfMedia = onSetSleepAtEndOfMedia,
+            onCancelSleepTimer = onCancelSleepTimer
         )
     }
 }
@@ -323,10 +387,16 @@ fun FullAudioPlayerContent(
     onNext: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onOpenExternal: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDownloadCurrent: (() -> Unit)? = null,
+    onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
+    onSetSleepAtEndOfMedia: (() -> Unit)? = null,
+    onCancelSleepTimer: (() -> Unit)? = null
 ) {
     val item = state.currentItem ?: return
-    val isStream = item.filePath?.startsWith("https://", ignoreCase = true) == true
+    val isStream = state.isRemoteStream
+    var showSleepDialog by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -506,6 +576,74 @@ fun FullAudioPlayerContent(
             onSelectSpeed = onSelectSpeed
         )
 
+        if (onSetSleepTimerMinutes != null || (onDownloadCurrent != null && isStream)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (onSetSleepTimerMinutes != null) {
+                    FilledTonalButton(
+                        onClick = { showSleepDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 46.dp),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (state.hasSleepTimer) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (state.hasSleepTimer) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bedtime,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(UiR.string.player_sleep_timer),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (onDownloadCurrent != null && isStream) {
+                    FilledTonalButton(
+                        onClick = onDownloadCurrent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 46.dp),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(UiR.string.player_download_now),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
         FilledTonalButton(
             onClick = onOpenExternal,
             modifier = Modifier
@@ -527,6 +665,25 @@ fun FullAudioPlayerContent(
             )
         }
     }
+
+    if (showSleepDialog && onSetSleepTimerMinutes != null) {
+        SleepTimerDialog(
+            state = state,
+            onDismiss = { showSleepDialog = false },
+            onSelectMinutes = { mins ->
+                onSetSleepTimerMinutes(mins)
+                showSleepDialog = false
+            },
+            onSelectEndOfMedia = {
+                onSetSleepAtEndOfMedia?.invoke()
+                showSleepDialog = false
+            },
+            onCancelTimer = {
+                onCancelSleepTimer?.invoke()
+                showSleepDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -540,13 +697,23 @@ fun InAppVideoPlayerDialog(
     onForward10: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onOpenExternal: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onEnterPip: (() -> Unit)? = null,
+    onSwitchToBackgroundAudio: (() -> Unit)? = null,
+    onSelectQuality: ((StreamInfo) -> Unit)? = null,
+    onDownloadCurrent: (() -> Unit)? = null,
+    onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
+    onSetSleepAtEndOfMedia: (() -> Unit)? = null,
+    onCancelSleepTimer: (() -> Unit)? = null
 ) {
     val item = state.currentItem ?: return
-    val isStream = item.filePath?.startsWith("https://", ignoreCase = true) == true
+    val isStream = state.isRemoteStream
     val reduceMotion = rememberIsReduceMotionEnabled()
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
     val hostStatusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val hostNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -554,16 +721,59 @@ fun InAppVideoPlayerDialog(
     var interactionTick by remember { mutableIntStateOf(0) }
     var isFullscreen by rememberSaveable { mutableStateOf(false) }
     var fillScreen by rememberSaveable { mutableStateOf(false) }
+    var isLocked by rememberSaveable { mutableStateOf(false) }
+    var showUnlockButton by remember { mutableStateOf(false) }
+    var unlockTick by remember { mutableIntStateOf(0) }
+    var showQualityDialog by remember { mutableStateOf(false) }
+    var showSleepDialog by remember { mutableStateOf(false) }
+    var gestureHud by remember { mutableStateOf<GestureHudState?>(null) }
+    var gestureHudTick by remember { mutableIntStateOf(0) }
+    var surfaceWidthPx by remember { mutableIntStateOf(0) }
+    var surfaceHeightPx by remember { mutableIntStateOf(0) }
+
+    val selectableStreams = remember(state.availableStreams) {
+        buildSelectableStreams(state.availableStreams)
+    }
 
     val bumpControlsTimer: () -> Unit = {
         showControls = true
         interactionTick++
     }
 
-    LaunchedEffect(showControls, interactionTick, state.isPlaying, state.isBuffering, state.errorMessage) {
-        if (showControls && state.isPlaying && !state.isBuffering && state.errorMessage == null) {
+    val showTransientGestureHud: (GestureHudState) -> Unit = { hud ->
+        gestureHud = hud
+        gestureHudTick++
+    }
+
+    LaunchedEffect(
+        showControls,
+        interactionTick,
+        state.isPlaying,
+        state.isBuffering,
+        state.errorMessage,
+        isLocked,
+        showQualityDialog,
+        showSleepDialog
+    ) {
+        if (!isLocked && showControls && !showQualityDialog && !showSleepDialog &&
+            state.isPlaying && !state.isBuffering && state.errorMessage == null
+        ) {
             delay(3_500L)
             showControls = false
+        }
+    }
+
+    LaunchedEffect(isLocked, showUnlockButton, unlockTick) {
+        if (isLocked && showUnlockButton) {
+            delay(2_500L)
+            showUnlockButton = false
+        }
+    }
+
+    LaunchedEffect(gestureHud, gestureHudTick) {
+        if (gestureHud != null) {
+            delay(1_100L)
+            gestureHud = null
         }
     }
 
@@ -580,6 +790,17 @@ fun InAppVideoPlayerDialog(
         }
         val topInset = maxOf(WindowInsets.statusBars.asPaddingValues().calculateTopPadding(), hostStatusTop)
         val bottomInset = maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), hostNavBottom)
+
+        var currentBrightness by remember(dialogWindow) {
+            mutableFloatStateOf(
+                dialogWindow?.attributes?.screenBrightness?.takeIf { it in 0.01f..1f } ?: 0.5f
+            )
+        }
+        var currentVolumeFraction by remember(audioManager) {
+            val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+            val vol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: (maxVol / 2)
+            mutableFloatStateOf(vol.toFloat() / maxVol.toFloat())
+        }
 
         // Keep screen awake while video is actively playing or buffering.
         DisposableEffect(dialogView, dialogWindow, activity, state.isPlaying, state.isBuffering) {
@@ -636,15 +857,85 @@ fun InAppVideoPlayerDialog(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        if (showControls) {
-                            showControls = false
-                        } else {
-                            bumpControlsTimer()
-                        }
+                    .onSizeChanged {
+                        surfaceWidthPx = it.width
+                        surfaceHeightPx = it.height
+                    }
+                    .pointerInput(isLocked, surfaceWidthPx) {
+                        detectTapGestures(
+                            onTap = {
+                                if (isLocked) {
+                                    showUnlockButton = true
+                                    unlockTick++
+                                } else if (showControls) {
+                                    showControls = false
+                                } else {
+                                    bumpControlsTimer()
+                                }
+                            },
+                            onDoubleTap = { offset ->
+                                if (isLocked) {
+                                    showUnlockButton = true
+                                    unlockTick++
+                                } else if (surfaceWidthPx > 0) {
+                                    when {
+                                        offset.x < surfaceWidthPx * 0.4f -> {
+                                            onRewind10()
+                                            showTransientGestureHud(GestureHudState(GestureHudKind.REWIND))
+                                        }
+                                        offset.x > surfaceWidthPx * 0.6f -> {
+                                            onForward10()
+                                            showTransientGestureHud(GestureHudState(GestureHudKind.FORWARD))
+                                        }
+                                        else -> {
+                                            bumpControlsTimer()
+                                            onTogglePlayPause()
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(isLocked, surfaceWidthPx, surfaceHeightPx, dialogWindow, audioManager) {
+                        if (isLocked) return@pointerInput
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, dragAmount ->
+                                if (surfaceWidthPx <= 0 || surfaceHeightPx <= 0) return@detectVerticalDragGestures
+                                change.consume()
+                                val deltaFraction = -dragAmount / (surfaceHeightPx * 0.7f)
+                                if (change.position.x < surfaceWidthPx * 0.5f) {
+                                    val next = (currentBrightness + deltaFraction).coerceIn(0.05f, 1f)
+                                    currentBrightness = next
+                                    runCatching {
+                                        dialogWindow?.let { win ->
+                                            val attrs = win.attributes
+                                            attrs.screenBrightness = next
+                                            win.attributes = attrs
+                                        }
+                                    }
+                                    showTransientGestureHud(
+                                        GestureHudState(
+                                            GestureHudKind.BRIGHTNESS,
+                                            (next * 100f).roundToInt()
+                                        )
+                                    )
+                                } else {
+                                    val next = (currentVolumeFraction + deltaFraction).coerceIn(0f, 1f)
+                                    currentVolumeFraction = next
+                                    audioManager?.let { am ->
+                                        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                        val targetVol = (next * maxVol).roundToInt().coerceIn(0, maxVol)
+                                        runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0) }
+                                    }
+                                    showTransientGestureHud(
+                                        GestureHudState(
+                                            GestureHudKind.VOLUME,
+                                            (next * 100f).roundToInt()
+                                        )
+                                    )
+                                }
+                            }
+                        )
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -654,7 +945,7 @@ fun InAppVideoPlayerDialog(
                     onAttachSurface = onAttachSurface
                 )
 
-                if (state.isBuffering && !showControls) {
+                if (state.isBuffering && (!showControls || isLocked)) {
                     Surface(
                         shape = CircleShape,
                         color = GlassFill,
@@ -671,8 +962,60 @@ fun InAppVideoPlayerDialog(
                     }
                 }
 
+                // Transient HUD badge for double-tap seek / swipe brightness & volume
                 AnimatedVisibility(
-                    visible = showControls,
+                    visible = gestureHud != null,
+                    enter = fadeIn(tween(if (reduceMotion) 0 else 120)),
+                    exit = fadeOut(tween(if (reduceMotion) 0 else 180)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = topInset + 84.dp)
+                ) {
+                    gestureHud?.let { hud ->
+                        GestureHudPill(hud = hud)
+                    }
+                }
+
+                // Locked state: floating Unlock pill
+                AnimatedVisibility(
+                    visible = isLocked && showUnlockButton,
+                    enter = fadeIn(tween(if (reduceMotion) 0 else 150)),
+                    exit = fadeOut(tween(if (reduceMotion) 0 else 150)),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Surface(
+                        onClick = {
+                            isLocked = false
+                            showUnlockButton = false
+                            bumpControlsTimer()
+                        },
+                        shape = CircleShape,
+                        color = GlassFill,
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LockOpen,
+                                contentDescription = stringResource(UiR.string.player_unlock_screen),
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = stringResource(UiR.string.player_unlock_screen),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = showControls && !isLocked,
                     enter = fadeIn(tween(if (reduceMotion) 0 else 200)),
                     exit = fadeOut(tween(if (reduceMotion) 0 else 200)),
                     modifier = Modifier.fillMaxSize()
@@ -682,89 +1025,146 @@ fun InAppVideoPlayerDialog(
                             .fillMaxSize()
                             .background(Color.Black.copy(alpha = 0.28f))
                     ) {
-                        // Top frosted HUD bar
-                        Row(
+                        // Top frosted HUD bar + Pro action pills
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .align(Alignment.TopCenter)
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)
+                                        listOf(Color.Black.copy(alpha = 0.88f), Color.Transparent)
                                     )
                                 )
                                 .padding(
-                                    top = if (isFullscreen) 12.dp else topInset + 10.dp,
+                                    top = if (isFullscreen) 10.dp else topInset + 10.dp,
                                     start = 16.dp,
                                     end = 12.dp,
-                                    bottom = 20.dp
+                                    bottom = 18.dp
                                 ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = item.title?.takeIf { it.isNotBlank() }
-                                        ?: stringResource(UiR.string.player_video_title_fallback),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    SourceStatusPill(
-                                        label = stringResource(
-                                            if (isStream) UiR.string.player_badge_stream
-                                            else UiR.string.player_badge_offline
-                                        ),
-                                        accentColor = if (isStream) StreamAccent else OfflineAccent,
-                                        darkOverlay = true
+                                    Text(
+                                        text = item.title?.takeIf { it.isNotBlank() }
+                                            ?: stringResource(UiR.string.player_video_title_fallback),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    item.selectedQuality?.takeIf { it.isNotBlank() }?.let { quality ->
-                                        Surface(
-                                            shape = HudPillShape,
-                                            color = Color.White.copy(alpha = 0.14f),
-                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
-                                        ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        SourceStatusPill(
+                                            label = stringResource(
+                                                if (isStream) UiR.string.player_badge_stream
+                                                else UiR.string.player_badge_offline
+                                            ),
+                                            accentColor = if (isStream) StreamAccent else OfflineAccent,
+                                            darkOverlay = true
+                                        )
+                                        item.selectedQuality?.takeIf { it.isNotBlank() }?.let { quality ->
+                                            Surface(
+                                                shape = HudPillShape,
+                                                color = Color.White.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+                                            ) {
+                                                Text(
+                                                    text = quality,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        item.artist?.takeIf { it.isNotBlank() }?.let { artist ->
                                             Text(
-                                                text = quality,
+                                                text = artist,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                color = Color.White.copy(alpha = 0.78f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
-                                    item.artist?.takeIf { it.isNotBlank() }?.let { artist ->
-                                        Text(
-                                            text = artist,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.78f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                }
+                                FrostedHudIconButton(
+                                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = stringResource(UiR.string.player_open_external),
+                                    onClick = {
+                                        bumpControlsTimer()
+                                        onOpenExternal()
+                                    }
+                                )
+                                FrostedHudIconButton(
+                                    icon = Icons.Rounded.Close,
+                                    contentDescription = stringResource(UiR.string.player_close),
+                                    onClick = onClose
+                                )
+                            }
+
+                            // Pro action strip (Download, Background Audio, PiP, Sleep Timer)
+                            if (onDownloadCurrent != null || onSwitchToBackgroundAudio != null ||
+                                onEnterPip != null || onSetSleepTimerMinutes != null
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (onDownloadCurrent != null && isStream) {
+                                        HudActionChip(
+                                            icon = Icons.Rounded.Download,
+                                            label = stringResource(UiR.string.player_download_now),
+                                            highlighted = false,
+                                            onClick = {
+                                                bumpControlsTimer()
+                                                onDownloadCurrent()
+                                            }
+                                        )
+                                    }
+                                    if (onSwitchToBackgroundAudio != null) {
+                                        HudActionChip(
+                                            icon = Icons.Rounded.Headphones,
+                                            label = stringResource(UiR.string.player_background_audio),
+                                            highlighted = false,
+                                            onClick = onSwitchToBackgroundAudio
+                                        )
+                                    }
+                                    if (onEnterPip != null) {
+                                        HudActionChip(
+                                            icon = Icons.Rounded.PictureInPictureAlt,
+                                            label = stringResource(UiR.string.player_pip),
+                                            highlighted = false,
+                                            onClick = onEnterPip
+                                        )
+                                    }
+                                    if (onSetSleepTimerMinutes != null) {
+                                        HudActionChip(
+                                            icon = Icons.Rounded.Bedtime,
+                                            label = stringResource(UiR.string.player_sleep_timer),
+                                            highlighted = state.hasSleepTimer,
+                                            onClick = {
+                                                bumpControlsTimer()
+                                                showSleepDialog = true
+                                            }
                                         )
                                     }
                                 }
                             }
-                            FrostedHudIconButton(
-                                icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = stringResource(UiR.string.player_open_external),
-                                onClick = {
-                                    bumpControlsTimer()
-                                    onOpenExternal()
-                                }
-                            )
-                            FrostedHudIconButton(
-                                icon = Icons.Rounded.Close,
-                                contentDescription = stringResource(UiR.string.player_close),
-                                onClick = onClose
-                            )
                         }
 
                         // Center frosted transport controls
@@ -862,18 +1262,67 @@ fun InAppVideoPlayerDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = "${formatPlaybackTime(state.positionMs)} / ${formatPlaybackTime(state.durationMs)}",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.White
-                                )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
+                                    Text(
+                                        text = "${formatPlaybackTime(state.positionMs)} / ${formatPlaybackTime(state.durationMs)}",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White
+                                    )
+                                    if (selectableStreams.size > 1 && onSelectQuality != null) {
+                                        Surface(
+                                            onClick = {
+                                                bumpControlsTimer()
+                                                showQualityDialog = true
+                                            },
+                                            shape = HudPillShape,
+                                            color = GlassFill,
+                                            border = BorderStroke(1.dp, GlassBorder)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.HighQuality,
+                                                    contentDescription = stringResource(UiR.string.player_quality),
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = state.activeStream?.let(::formatStreamLabel)
+                                                        ?: item.selectedQuality
+                                                        ?: stringResource(UiR.string.player_quality),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    FrostedHudIconButton(
+                                        icon = Icons.Rounded.Lock,
+                                        contentDescription = stringResource(UiR.string.player_lock_screen),
+                                        onClick = {
+                                            isLocked = true
+                                            showControls = false
+                                            showUnlockButton = true
+                                            unlockTick++
+                                        },
+                                        visualSize = 38.dp,
+                                        iconSize = 18.dp
+                                    )
                                     FrostedHudIconButton(
                                         icon = if (fillScreen) Icons.Rounded.FitScreen else Icons.Rounded.AspectRatio,
                                         contentDescription = stringResource(
@@ -884,8 +1333,8 @@ fun InAppVideoPlayerDialog(
                                             bumpControlsTimer()
                                             fillScreen = !fillScreen
                                         },
-                                        visualSize = 40.dp,
-                                        iconSize = 20.dp
+                                        visualSize = 38.dp,
+                                        iconSize = 19.dp
                                     )
                                     FrostedHudIconButton(
                                         icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
@@ -897,8 +1346,8 @@ fun InAppVideoPlayerDialog(
                                             bumpControlsTimer()
                                             isFullscreen = !isFullscreen
                                         },
-                                        visualSize = 40.dp,
-                                        iconSize = 22.dp
+                                        visualSize = 38.dp,
+                                        iconSize = 21.dp
                                     )
                                 }
                             }
@@ -916,8 +1365,339 @@ fun InAppVideoPlayerDialog(
                 }
             }
         }
+
+        if (showQualityDialog && onSelectQuality != null) {
+            QualityPickerDialog(
+                streams = selectableStreams,
+                activeStream = state.activeStream,
+                onDismiss = { showQualityDialog = false },
+                onSelect = { chosen ->
+                    showQualityDialog = false
+                    onSelectQuality(chosen)
+                }
+            )
+        }
+
+        if (showSleepDialog && onSetSleepTimerMinutes != null) {
+            SleepTimerDialog(
+                state = state,
+                onDismiss = { showSleepDialog = false },
+                onSelectMinutes = { mins ->
+                    onSetSleepTimerMinutes(mins)
+                    showSleepDialog = false
+                },
+                onSelectEndOfMedia = {
+                    onSetSleepAtEndOfMedia?.invoke()
+                    showSleepDialog = false
+                },
+                onCancelTimer = {
+                    onCancelSleepTimer?.invoke()
+                    showSleepDialog = false
+                }
+            )
+        }
     }
 }
+
+@Composable
+private fun HudActionChip(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean,
+    onClick: () -> Unit
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (highlighted) accent.copy(alpha = 0.25f) else GlassFill,
+        border = BorderStroke(1.dp, if (highlighted) accent else GlassBorder)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (highlighted) accent else Color.White,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1
+            )
+            if (highlighted) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(accent)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GestureHudPill(hud: GestureHudState) {
+    val icon = when (hud.kind) {
+        GestureHudKind.BRIGHTNESS -> Icons.Rounded.BrightnessHigh
+        GestureHudKind.VOLUME -> Icons.AutoMirrored.Rounded.VolumeUp
+        GestureHudKind.REWIND -> Icons.Rounded.Replay10
+        GestureHudKind.FORWARD -> Icons.Rounded.Forward10
+    }
+    val text = when (hud.kind) {
+        GestureHudKind.BRIGHTNESS -> stringResource(UiR.string.player_brightness, hud.percent)
+        GestureHudKind.VOLUME -> stringResource(UiR.string.player_volume, hud.percent)
+        GestureHudKind.REWIND -> "-10s"
+        GestureHudKind.FORWARD -> "+10s"
+    }
+    Surface(
+        shape = CircleShape,
+        color = Color.Black.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+private fun QualityPickerDialog(
+    streams: List<StreamInfo>,
+    activeStream: StreamInfo?,
+    onDismiss: () -> Unit,
+    onSelect: (StreamInfo) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = CardShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        title = {
+            Text(
+                text = stringResource(UiR.string.player_quality),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                streams.forEach { stream ->
+                    val isActive = activeStream?.url == stream.url
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ThumbShape)
+                            .clickable { onSelect(stream) }
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (stream.isAudioOnly) {
+                                    stringResource(UiR.string.player_quality_audio_only)
+                                } else {
+                                    formatStreamLabel(stream)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                            val detail = buildList {
+                                stream.format?.uppercase()?.let(::add)
+                                stream.bitrate?.takeIf { it > 0 }?.let { add("${it / 1000} kbps") }
+                            }.joinToString(" • ")
+                            if (detail.isNotEmpty()) {
+                                Text(
+                                    text = detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (isActive) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(UiR.string.common_close))
+            }
+        }
+    )
+}
+
+@Composable
+private fun SleepTimerDialog(
+    state: PlaybackState,
+    onDismiss: () -> Unit,
+    onSelectMinutes: (Int) -> Unit,
+    onSelectEndOfMedia: () -> Unit,
+    onCancelTimer: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = CardShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        title = {
+            Text(
+                text = stringResource(UiR.string.player_sleep_timer),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SLEEP_PRESET_MINUTES.forEach { minutes ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ThumbShape)
+                            .clickable { onSelectMinutes(minutes) }
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(UiR.string.player_sleep_minutes, minutes),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ThumbShape)
+                        .clickable(onClick = onSelectEndOfMedia)
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(UiR.string.player_sleep_end_of_media),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (state.sleepAtEndOfMedia) FontWeight.Bold else FontWeight.Normal,
+                        color = if (state.sleepAtEndOfMedia) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                    if (state.sleepAtEndOfMedia) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                if (state.hasSleepTimer) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ThumbShape)
+                            .clickable(onClick = onCancelTimer)
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(UiR.string.player_sleep_off),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(UiR.string.common_cancel))
+            }
+        }
+    )
+}
+
+internal fun buildSelectableStreams(available: List<StreamInfo>): List<StreamInfo> {
+    fun isHttps(s: StreamInfo) = s.url.startsWith("https://", ignoreCase = true)
+    fun isImage(s: StreamInfo): Boolean {
+        val mime = s.mimeType?.lowercase().orEmpty()
+        val fmt = s.format?.lowercase().orEmpty()
+        return mime.startsWith("image/") || fmt in setOf("jpg", "jpeg", "png", "webp", "gif")
+    }
+    fun heightOf(s: StreamInfo): Int =
+        QUALITY_HEIGHT_REGEX.find(s.quality.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+
+    val httpsStreams = available.filter { isHttps(it) && !isImage(it) }
+    val hasAnyAudio = httpsStreams.any { it.isAudioOnly }
+
+    val videos = httpsStreams
+        .filter { !it.isAudioOnly && (it.isProgressive || it.companionAudio(httpsStreams) != null || hasAnyAudio) }
+        .groupBy { it.quality?.trim()?.lowercase().orEmpty() }
+        .values
+        .map { group ->
+            group.maxWith(
+                compareBy<StreamInfo>(
+                    { it.isProgressive },
+                    { it.format.equals("mp4", ignoreCase = true) },
+                    { it.bitrate ?: 0 }
+                )
+            )
+        }
+        .sortedByDescending { heightOf(it) }
+
+    val bestAudio = httpsStreams
+        .filter { it.isAudioOnly }
+        .maxWithOrNull(
+            compareBy<StreamInfo>(
+                { it.format.equals("m4a", ignoreCase = true) || it.mimeType?.contains("mp4", ignoreCase = true) == true },
+                { it.bitrate ?: 0 }
+            )
+        )
+
+    return buildList {
+        addAll(videos)
+        if (bestAudio != null) add(bestAudio)
+    }
+}
+
+private fun formatStreamLabel(stream: StreamInfo): String =
+    stream.quality?.takeIf { it.isNotBlank() } ?: stream.format?.uppercase() ?: "Stream"
 
 @Composable
 private fun FrostedHudIconButton(

@@ -4,6 +4,7 @@ import com.mediasaver.core.common.UrlValidator
 import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.MediaInfo
 import com.mediasaver.core.model.PlatformId
+import com.mediasaver.core.model.SearchFilter
 import com.mediasaver.core.model.SearchResultItem
 import com.mediasaver.core.model.StreamInfo
 
@@ -13,7 +14,9 @@ import com.mediasaver.core.model.StreamInfo
 data class OnlinePlaybackRequest(
     val task: DownloadTask,
     val isVideo: Boolean,
-    val companionAudioUrl: String? = null
+    val companionAudioUrl: String? = null,
+    val availableStreams: List<StreamInfo> = emptyList(),
+    val activeStream: StreamInfo? = null
 )
 
 /**
@@ -24,6 +27,10 @@ data class HomeUiState(
     val detectedPlatform: PlatformId = PlatformId.UNKNOWN,
     val isExtracting: Boolean = false,
     val isSearching: Boolean = false,
+    val isLoadingMoreSearch: Boolean = false,
+    val searchFilter: SearchFilter = SearchFilter.ALL,
+    val nextSearchPageToken: String? = null,
+    val recentSearches: List<String> = emptyList(),
     val searchResults: List<SearchResultItem> = emptyList(),
     val lastSearchQuery: String? = null,
     val loadingPlaybackItemId: String? = null,

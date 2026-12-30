@@ -14,10 +14,20 @@ data class PlaybackState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val availableStreams: List<StreamInfo> = emptyList(),
+    val activeStream: StreamInfo? = null,
+    val sleepTimerEndEpochMs: Long? = null,
+    val sleepAtEndOfMedia: Boolean = false
 ) {
     val hasActiveItem: Boolean
         get() = currentItem != null
+
+    val isRemoteStream: Boolean
+        get() = currentItem?.filePath?.startsWith("https://", ignoreCase = true) == true
+
+    val hasSleepTimer: Boolean
+        get() = sleepTimerEndEpochMs != null || sleepAtEndOfMedia
 
     val hasNext: Boolean
         get() {

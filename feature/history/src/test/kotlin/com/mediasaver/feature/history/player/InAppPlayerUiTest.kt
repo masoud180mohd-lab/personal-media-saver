@@ -11,6 +11,7 @@ import com.mediasaver.core.model.DownloadStatus
 import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.PlatformId
 import com.mediasaver.core.model.PlaybackState
+import com.mediasaver.core.model.StreamInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -200,5 +201,82 @@ class InAppPlayerUiTest {
 
         composeTestRule.onNodeWithContentDescription("Fill screen").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithContentDescription("Fit screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun `InAppVideoPlayerDialog supports pro controls, quality picker, sleep timer, and screen lock`() {
+        val stream720 = StreamInfo(url = "https://cdn.example/720.mp4", quality = "720p", format = "mp4", mimeType = "video/mp4")
+        val stream360 = StreamInfo(url = "https://cdn.example/360.mp4", quality = "360p", format = "mp4", mimeType = "video/mp4")
+        val audioStream = StreamInfo(url = "https://cdn.example/audio.m4a", quality = "128 kbps", format = "m4a", mimeType = "audio/mp4", isAudioOnly = true, bitrate = 128_000)
+
+        var pipClicked = false
+        var backgroundClicked = false
+        var downloadClicked = false
+        var selectedQuality: StreamInfo? = null
+        var sleepMinutes: Int? = null
+
+        val state = PlaybackState(
+            currentItem = sampleTask.copy(
+                id = "online_1",
+                title = "Pro Stream Video",
+                filePath = stream720.url,
+                selectedQuality = "720p"
+            ),
+            queue = listOf(sampleTask),
+            isVideo = true,
+            isPlaying = false,
+            positionMs = 10_000L,
+            durationMs = 120_000L,
+            playbackSpeed = 1.0f,
+            availableStreams = listOf(stream720, stream360, audioStream),
+            activeStream = stream720
+        )
+
+        composeTestRule.setContent {
+            InAppVideoPlayerDialog(
+                state = state,
+                aspectRatio = 16f / 9f,
+                onAttachSurface = {},
+                onTogglePlayPause = {},
+                onSeekTo = {},
+                onRewind10 = {},
+                onForward10 = {},
+                onSelectSpeed = {},
+                onOpenExternal = {},
+                onClose = {},
+                onEnterPip = { pipClicked = true },
+                onSwitchToBackgroundAudio = { backgroundClicked = true },
+                onSelectQuality = { selectedQuality = it },
+                onDownloadCurrent = { downloadClicked = true },
+                onSetSleepTimerMinutes = { sleepMinutes = it },
+                onSetSleepAtEndOfMedia = {},
+                onCancelSleepTimer = {}
+            )
+        }
+
+        // Pro action chips in top HUD
+        composeTestRule.onNodeWithText("Download").performClick()
+        assertTrue(downloadClicked)
+
+        composeTestRule.onNodeWithText("Background").performClick()
+        assertTrue(backgroundClicked)
+
+        composeTestRule.onNodeWithText("PiP").performClick()
+        assertTrue(pipClicked)
+
+        // Sleep timer dialog
+        composeTestRule.onNodeWithText("Sleep Timer").performClick()
+        composeTestRule.onNodeWithText("30 minutes").assertIsDisplayed().performClick()
+        assertEquals(30, sleepMinutes)
+
+        // Quality picker dialog
+        composeTestRule.onNodeWithContentDescription("Quality").performClick()
+        composeTestRule.onNodeWithText("360p").assertIsDisplayed().performClick()
+        assertEquals(stream360, selectedQuality)
+
+        // Lock & Unlock
+        composeTestRule.onNodeWithContentDescription("Lock screen").performClick()
+        composeTestRule.onNodeWithText("Unlock").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithContentDescription("Fullscreen").assertIsDisplayed()
     }
 }

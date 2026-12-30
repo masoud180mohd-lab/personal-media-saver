@@ -1,6 +1,7 @@
 package com.mediasaver
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -9,10 +10,12 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -24,18 +27,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import com.mediasaver.core.domain.usecase.EnqueueDownloadUseCase
 import com.mediasaver.core.domain.usecase.GetActiveDownloadsUseCase
+import com.mediasaver.core.domain.usecase.GetDownloadHistoryUseCase
 import com.mediasaver.core.domain.usecase.GetSettingsUseCase
 import com.mediasaver.core.model.ThemeMode
+import com.mediasaver.core.ui.theme.MediaSaverTheme
 import com.mediasaver.feature.history.player.InAppPlaybackController
 import com.mediasaver.ui.MediaSaverApp
-import com.mediasaver.core.ui.theme.MediaSaverTheme
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 /**
- * Single activity entry point hosting Compose navigation and handling incoming Share Sheet intents.
+ * Single activity entry point hosting Compose navigation, PiP mode, and incoming Share Sheet intents.
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -47,9 +53,16 @@ class MainActivity : ComponentActivity() {
     lateinit var getActiveDownloadsUseCase: GetActiveDownloadsUseCase
 
     @Inject
+    lateinit var getDownloadHistoryUseCase: GetDownloadHistoryUseCase
+
+    @Inject
+    lateinit var enqueueDownloadUseCase: EnqueueDownloadUseCase
+
+    @Inject
     lateinit var playbackController: InAppPlaybackController
 
     private val sharedUrlState = mutableStateOf<String?>(null)
+    private val isInPipModeState = mutableStateOf(false)
     private val requestNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -67,10 +80,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by getSettingsUseCase().collectAsState(initial = null)
-            val isDark = when (settings?.themeMode) {
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-                else -> true // Dark-first default for clean utility aesthetic
+            val systemDark = isSystemInDarkTheme()
+            val (isDark, isAmoled) = when (settings?.themeMode) {
+                ThemeMode.LIGHT -> false to false
+                ThemeMode.DARK -> true to false
+                ThemeMode.AMOLED -> true to true
+                ThemeMode.SYSTEM -> systemDark to false
+                null -> true to false // Dark-first default before DataStore emits
             }
             val languageCode = settings?.languageCode.orEmpty()
             val baseContext = LocalContext.current
@@ -96,6 +112,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 MediaSaverTheme(
                     darkTheme = isDark,
+                    amoledBlack = isAmoled,
                     dynamicColor = false
                 ) {
                     Surface(
@@ -105,11 +122,35 @@ class MainActivity : ComponentActivity() {
                             sharedUrl = sharedUrlState.value,
                             onSharedUrlConsumed = { sharedUrlState.value = null },
                             getActiveDownloadsUseCase = getActiveDownloadsUseCase,
-                            playbackController = playbackController
+                            getDownloadHistoryUseCase = getDownloadHistoryUseCase,
+                            enqueueDownloadUseCase = enqueueDownloadUseCase,
+                            playbackController = playbackController,
+                            isInPipMode = isInPipModeState.value,
+                            onEnterPip = ::enterVideoPip
                         )
                     }
                 }
             }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeState.value = isInPictureInPictureMode
+    }
+
+    private fun enterVideoPip(aspectRatio: Float) {
+        val safeRatio = aspectRatio.coerceIn(0.42f, 2.39f)
+        val width = (safeRatio * 1000f).roundToInt().coerceAtLeast(1)
+        val height = 1000
+        runCatching {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(width, height))
+                .build()
+            enterPictureInPictureMode(params)
         }
     }
 
@@ -122,7 +163,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (::playbackController.isInitialized && playbackController.state.value.isVideo) {
+        if (::playbackController.isInitialized &&
+            playbackController.state.value.isVideo &&
+            !isInPictureInPictureMode
+        ) {
             playbackController.pause()
         }
     }
@@ -140,4 +184,3 @@ class MainActivity : ComponentActivity() {
         return intent?.getStringExtra("SHARED_URL")
     }
 }
-

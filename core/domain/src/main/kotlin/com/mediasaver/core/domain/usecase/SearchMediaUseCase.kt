@@ -1,6 +1,8 @@
 package com.mediasaver.core.domain.usecase
 
 import com.mediasaver.core.domain.search.MediaSearcher
+import com.mediasaver.core.model.SearchFilter
+import com.mediasaver.core.model.SearchPage
 import com.mediasaver.core.model.SearchResultItem
 import com.mediasaver.core.model.error.AppError
 import javax.inject.Inject
@@ -26,6 +28,25 @@ class SearchMediaUseCase @Inject constructor(
         }
         val clampedLimit = limit.coerceIn(1, MAX_LIMIT)
         return mediaSearcher.search(sanitized, clampedLimit)
+    }
+
+    suspend fun searchPage(
+        rawQuery: String,
+        filter: SearchFilter = SearchFilter.ALL,
+        pageToken: String? = null,
+        limit: Int = DEFAULT_LIMIT
+    ): Result<SearchPage> {
+        val sanitized = sanitizeQuery(rawQuery)
+        if (sanitized.isBlank()) {
+            return Result.failure(
+                AppError.InvalidUrl(
+                    url = rawQuery,
+                    userMessage = "Please enter a search query or media link."
+                )
+            )
+        }
+        val clampedLimit = limit.coerceIn(1, MAX_LIMIT)
+        return mediaSearcher.searchPage(sanitized, filter, pageToken, clampedLimit)
     }
 
     companion object {

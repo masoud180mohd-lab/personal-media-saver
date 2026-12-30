@@ -32,6 +32,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import coil.imageLoader
@@ -40,6 +41,8 @@ import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.PlatformId
 import com.mediasaver.core.model.PlaybackState
 import com.mediasaver.core.model.SUPPORTED_PLAYBACK_SPEEDS
+import com.mediasaver.core.model.StreamInfo
+import com.mediasaver.core.model.companionAudio
 import com.mediasaver.core.ui.R as UiR
 import com.mediasaver.core.ui.util.extractEmbeddedAudioCoverBytesSync
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -62,8 +65,9 @@ import javax.inject.Singleton
 
 /**
  * Single controller managing in-app audio/video playback via Media3 ExoPlayer,
- * supporting both offline files and live adaptive online streams (MergingMediaSource),
- * speed control, position resume, audio focus, and MediaSession integration.
+ * supporting offline files, live adaptive online streams (MergingMediaSource),
+ * live quality switching, background audio handoff, sleep timer, speed control,
+ * position resume, audio focus, and MediaSession integration.
  */
 @OptIn(UnstableApi::class)
 @Singleton
@@ -91,6 +95,7 @@ class InAppPlaybackController @Inject constructor(
     private var surfaceHolder: SurfaceHolder? = null
     private var progressJob: Job? = null
     private var coverArtJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var lastPersistedAtMs = 0L
     private var hasAudioFocus = false
     private var noisyReceiverRegistered = false
@@ -142,11 +147,15 @@ class InAppPlaybackController @Inject constructor(
         }
     }
 
+    fun getMostRecentResumableEntry(): Pair<String, Long>? = positionStore.getMostRecentEntry()
+
     fun play(
         task: DownloadTask,
         queue: List<DownloadTask> = listOf(task),
         isVideo: Boolean,
-        companionAudioUrl: String? = null
+        companionAudioUrl: String? = null,
+        availableStreams: List<StreamInfo> = emptyList(),
+        activeStream: StreamInfo? = null
     ) {
         val path = task.filePath?.takeIf { it.isNotBlank() }
         if (path == null) {
@@ -156,7 +165,11 @@ class InAppPlaybackController @Inject constructor(
                     queue = queue.ifEmpty { listOf(task) },
                     isVideo = isVideo,
                     playbackSpeed = it.playbackSpeed,
-                    errorMessage = context.getString(UiR.string.player_playback_error)
+                    errorMessage = context.getString(UiR.string.player_playback_error),
+                    availableStreams = availableStreams,
+                    activeStream = activeStream,
+                    sleepTimerEndEpochMs = it.sleepTimerEndEpochMs,
+                    sleepAtEndOfMedia = it.sleepAtEndOfMedia
                 )
             }
             return
@@ -177,7 +190,7 @@ class InAppPlaybackController @Inject constructor(
         saveCurrentPositionNow()
         releasePlayer()
 
-        val isRemoteStream = path.startsWith("https://", ignoreCase = true)
+        val isRemoteStream = isHttpsUrl(path)
         val effectiveQueue = if (queue.any { it.id == task.id }) queue else listOf(task) + queue
         val resumePos = if (isRemoteStream) 0L else positionStore.getPositionMs(task.id)
         val speed = positionStore.getPlaybackSpeed()
@@ -196,7 +209,11 @@ class InAppPlaybackController @Inject constructor(
             positionMs = resumePos,
             durationMs = (task.durationSeconds ?: 0) * 1000L,
             playbackSpeed = speed,
-            errorMessage = null
+            errorMessage = null,
+            availableStreams = availableStreams,
+            activeStream = activeStream,
+            sleepTimerEndEpochMs = current.sleepTimerEndEpochMs,
+            sleepAtEndOfMedia = current.sleepAtEndOfMedia
         )
 
         if (!isVideo) {
@@ -279,7 +296,18 @@ class InAppPlaybackController @Inject constructor(
                             }
                             stopProgressTicker()
 
-                            if (!finished.isVideo && finished.hasNext) {
+                            if (finished.sleepAtEndOfMedia) {
+                                _state.update {
+                                    it.copy(
+                                        isPlaying = false,
+                                        isBuffering = false,
+                                        sleepAtEndOfMedia = false,
+                                        sleepTimerEndEpochMs = null,
+                                        positionMs = it.durationMs.coerceAtLeast(0L)
+                                    )
+                                }
+                                updateMediaSessionState()
+                            } else if (!finished.isVideo && finished.hasNext) {
                                 playNext()
                             } else {
                                 _state.update {
@@ -340,20 +368,11 @@ class InAppPlaybackController @Inject constructor(
                 ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context))
                     .createMediaSource(MediaItem.fromUri(uri))
             } else {
-                val okHttpFactory = OkHttpDataSource.Factory(okHttpClient)
-                    .setDefaultRequestProperties(buildOnlineStreamHeaders(task.platform))
-                val remoteFactory = DataSource.Factory {
-                    ChunkedRangeDataSource(okHttpFactory.createDataSource())
-                }
-                val primarySource = ProgressiveMediaSource.Factory(remoteFactory)
-                    .createMediaSource(MediaItem.fromUri(Uri.parse(path)))
-                if (isVideo && companionAudioUrl?.startsWith("https://", ignoreCase = true) == true) {
-                    val audioSource = ProgressiveMediaSource.Factory(remoteFactory)
-                        .createMediaSource(MediaItem.fromUri(Uri.parse(companionAudioUrl)))
-                    MergingMediaSource(/* adjustPeriodTimeOffsets = */ true, primarySource, audioSource)
-                } else {
-                    primarySource
-                }
+                buildRemoteMediaSource(
+                    platform = task.platform,
+                    primaryUrl = path,
+                    companionAudioUrl = if (isVideo) companionAudioUrl else null
+                )
             }
 
             if (isVideo) {
@@ -382,6 +401,146 @@ class InAppPlaybackController @Inject constructor(
                 )
             }
             updateMediaSessionState()
+        }
+    }
+
+    fun switchQuality(target: StreamInfo) {
+        val current = _state.value
+        val item = current.currentItem ?: return
+        val player = exoPlayer ?: return
+        if (!isHttpsUrl(target.url)) return
+
+        val resumePos = currentPlayerPositionMs()
+        val wasPlaying = current.isPlaying || player.playWhenReady
+        val newIsVideo = !target.isAudioOnly
+        val streams = current.availableStreams
+
+        val companionUrl = if (target.isVideoOnly) {
+            target.companionAudio(streams)?.takeIf { isHttpsUrl(it.url) }?.url
+                ?: bestHttpsAudio(streams)?.url
+        } else {
+            null
+        }
+        if (target.isVideoOnly && companionUrl == null) {
+            Log.w(TAG, "Cannot switch to adaptive video without companion audio")
+            return
+        }
+
+        val updatedTask = item.copy(
+            filePath = target.url,
+            selectedQuality = target.quality,
+            selectedFormat = target.format,
+            mimeType = target.mimeType,
+            thumbnailUrl = target.thumbnailUrl ?: item.thumbnailUrl
+        )
+
+        activeCompanionAudioUrl = companionUrl
+        activeIsRemote = true
+        hasAppliedInitialResume = true
+        pendingResumePosMs = 0L
+
+        try {
+            val newSource = buildRemoteMediaSource(
+                platform = updatedTask.platform,
+                primaryUrl = target.url,
+                companionAudioUrl = if (newIsVideo) companionUrl else null
+            )
+
+            _state.update {
+                it.copy(
+                    currentItem = updatedTask,
+                    isVideo = newIsVideo,
+                    isBuffering = true,
+                    positionMs = resumePos,
+                    activeStream = target,
+                    errorMessage = null
+                )
+            }
+
+            if (!newIsVideo) {
+                player.setVideoSurfaceHolder(null)
+                loadAudioCoverArt(updatedTask)
+                runCatching {
+                    ContextCompat.startForegroundService(context, AudioPlaybackService.startIntent(context))
+                }
+            } else {
+                coverArtJob?.cancel()
+                _coverArt.value = null
+                runCatching { context.stopService(AudioPlaybackService.stopIntent(context)) }
+                surfaceHolder?.let { player.setVideoSurfaceHolder(it) }
+                updateMediaSessionMetadata(updatedTask, null)
+            }
+
+            player.setMediaSource(newSource, resumePos)
+            player.prepare()
+            player.playWhenReady = wasPlaying && requestAudioFocus()
+            updateMediaSessionState()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to switch stream quality", e)
+            _state.update {
+                it.copy(
+                    isBuffering = false,
+                    errorMessage = context.getString(UiR.string.player_playback_error)
+                )
+            }
+            updateMediaSessionState()
+        }
+    }
+
+    fun switchToBackgroundAudio() {
+        val current = _state.value
+        val item = current.currentItem ?: return
+        if (!current.isVideo) return
+
+        if (current.isRemoteStream) {
+            val audioStream = bestHttpsAudio(current.availableStreams)
+            if (audioStream != null && exoPlayer != null) {
+                switchQuality(audioStream)
+                return
+            }
+        }
+
+        exoPlayer?.setVideoSurfaceHolder(null)
+        _state.update { it.copy(isVideo = false) }
+        loadAudioCoverArt(item)
+        runCatching {
+            ContextCompat.startForegroundService(context, AudioPlaybackService.startIntent(context))
+        }
+        updateMediaSessionState()
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        if (minutes <= 0) {
+            cancelSleepTimer()
+            return
+        }
+        sleepTimerJob?.cancel()
+        val durationMs = minutes * 60_000L
+        val endEpochMs = System.currentTimeMillis() + durationMs
+        _state.update {
+            it.copy(sleepTimerEndEpochMs = endEpochMs, sleepAtEndOfMedia = false)
+        }
+        sleepTimerJob = scope.launch {
+            delay(durationMs)
+            pause()
+            _state.update { it.copy(sleepTimerEndEpochMs = null, sleepAtEndOfMedia = false) }
+            sleepTimerJob = null
+        }
+    }
+
+    fun setSleepAtEndOfMedia() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _state.update {
+            it.copy(sleepTimerEndEpochMs = null, sleepAtEndOfMedia = true)
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _state.update {
+            it.copy(sleepTimerEndEpochMs = null, sleepAtEndOfMedia = false)
         }
     }
 
@@ -414,7 +573,14 @@ class InAppPlaybackController @Inject constructor(
             player.playWhenReady = true
             updateMediaSessionState()
         } else {
-            play(item, current.queue, current.isVideo, activeCompanionAudioUrl)
+            play(
+                task = item,
+                queue = current.queue,
+                isVideo = current.isVideo,
+                companionAudioUrl = activeCompanionAudioUrl,
+                availableStreams = current.availableStreams,
+                activeStream = current.activeStream
+            )
         }
     }
 
@@ -477,6 +643,7 @@ class InAppPlaybackController @Inject constructor(
 
     fun stop() {
         saveCurrentPositionNow()
+        cancelSleepTimer()
         coverArtJob?.cancel()
         _coverArt.value = null
         releasePlayer()
@@ -491,6 +658,36 @@ class InAppPlaybackController @Inject constructor(
         updateMediaSessionState()
         runCatching { context.stopService(AudioPlaybackService.stopIntent(context)) }
     }
+
+    private fun buildRemoteMediaSource(
+        platform: PlatformId,
+        primaryUrl: String,
+        companionAudioUrl: String?
+    ): MediaSource {
+        val okHttpFactory = OkHttpDataSource.Factory(okHttpClient)
+            .setDefaultRequestProperties(buildOnlineStreamHeaders(platform))
+        val remoteFactory = DataSource.Factory {
+            ChunkedRangeDataSource(okHttpFactory.createDataSource())
+        }
+        val primarySource = ProgressiveMediaSource.Factory(remoteFactory)
+            .createMediaSource(MediaItem.fromUri(Uri.parse(primaryUrl)))
+        return if (companionAudioUrl != null && isHttpsUrl(companionAudioUrl)) {
+            val audioSource = ProgressiveMediaSource.Factory(remoteFactory)
+                .createMediaSource(MediaItem.fromUri(Uri.parse(companionAudioUrl)))
+            MergingMediaSource(/* adjustPeriodTimeOffsets = */ true, primarySource, audioSource)
+        } else {
+            primarySource
+        }
+    }
+
+    private fun bestHttpsAudio(streams: List<StreamInfo>): StreamInfo? =
+        streams.filter { isHttpsUrl(it.url) && it.isAudioOnly }
+            .maxWithOrNull(
+                compareBy<StreamInfo>(
+                    { it.format.equals("m4a", ignoreCase = true) || it.mimeType?.contains("mp4", ignoreCase = true) == true },
+                    { it.bitrate ?: 0 }
+                )
+            )
 
     private fun currentPlayerPositionMs(): Long {
         val player = exoPlayer
@@ -618,7 +815,7 @@ class InAppPlaybackController @Inject constructor(
         updateMediaSessionMetadata(task, null)
         coverArtJob = scope.launch {
             val bitmap = withContext(Dispatchers.IO) {
-                val isRemote = task.filePath?.startsWith("https://", ignoreCase = true) == true
+                val isRemote = isHttpsUrl(task.filePath.orEmpty())
                 val embedded = if (isRemote) null else extractEmbeddedAudioCoverBytesSync(context, task.filePath)
                 embedded?.let(::decodeBoundedBitmap) ?: task.thumbnailUrl
                     ?.takeIf { it.isNotBlank() }
@@ -681,6 +878,8 @@ class InAppPlaybackController @Inject constructor(
         private const val TAG = "InAppPlayback"
         private const val POSITION_SAVE_INTERVAL_MS = 5_000L
         private const val MAX_COVER_ART_PX = 512
+
+        internal fun isHttpsUrl(url: String): Boolean = url.startsWith("https://", ignoreCase = true)
 
         internal fun buildOnlineStreamHeaders(platform: PlatformId): Map<String, String> {
             val origin = when (platform) {

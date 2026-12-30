@@ -1,21 +1,18 @@
 package com.mediasaver.ui
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import com.mediasaver.core.model.PlaybackState
-import com.mediasaver.core.ui.util.rememberIsReduceMotionEnabled
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,19 +32,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mediasaver.core.ui.R as UiR
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.mediasaver.core.domain.usecase.EnqueueDownloadUseCase
 import com.mediasaver.core.domain.usecase.GetActiveDownloadsUseCase
+import com.mediasaver.core.domain.usecase.GetDownloadHistoryUseCase
+import com.mediasaver.core.model.DownloadStatus
+import com.mediasaver.core.model.DownloadTask
+import com.mediasaver.core.model.PlaybackState
+import com.mediasaver.core.model.companionAudio
+import com.mediasaver.core.model.error.AppError
+import com.mediasaver.core.ui.R as UiR
+import com.mediasaver.core.ui.util.rememberIsReduceMotionEnabled
 import com.mediasaver.feature.download.DownloadScreen
 import com.mediasaver.feature.history.HistoryScreen
 import com.mediasaver.feature.history.openMediaExternally
@@ -55,17 +63,24 @@ import com.mediasaver.feature.history.player.FullAudioPlayerSheet
 import com.mediasaver.feature.history.player.InAppPlaybackController
 import com.mediasaver.feature.history.player.InAppVideoPlayerDialog
 import com.mediasaver.feature.history.player.MiniAudioPlayerBar
+import com.mediasaver.feature.history.player.PipVideoSurface
 import com.mediasaver.feature.home.HomeScreen
 import com.mediasaver.feature.settings.SettingsScreen
 import com.mediasaver.feature.status.StatusBrowserScreen
 import com.mediasaver.ui.navigation.Screen
+import kotlinx.coroutines.launch
+import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaSaverApp(
     sharedUrl: String?,
     getActiveDownloadsUseCase: GetActiveDownloadsUseCase,
+    getDownloadHistoryUseCase: GetDownloadHistoryUseCase? = null,
+    enqueueDownloadUseCase: EnqueueDownloadUseCase? = null,
     playbackController: InAppPlaybackController? = null,
+    isInPipMode: Boolean = false,
+    onEnterPip: ((Float) -> Unit)? = null,
     onSharedUrlConsumed: () -> Unit = {},
     navController: NavHostController = rememberNavController()
 ) {
@@ -75,6 +90,12 @@ fun MediaSaverApp(
     val activeDownloads by getActiveDownloadsUseCase().collectAsState(initial = emptyList())
     val activeCount = activeDownloads.size
 
+    val completedDownloads = if (getDownloadHistoryUseCase != null) {
+        getDownloadHistoryUseCase().collectAsState(initial = emptyList()).value
+    } else {
+        emptyList()
+    }
+
     val playbackState by playbackController?.state?.collectAsState()
         ?: remember { mutableStateOf(PlaybackState()) }
     val videoAspectRatio by playbackController?.videoAspectRatio?.collectAsState()
@@ -83,6 +104,83 @@ fun MediaSaverApp(
 
     val isSettingsOpen = currentRoute == Screen.Settings.route
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val downloadQueuedToast = stringResource(UiR.string.player_download_queued)
+    val duplicateToast = stringResource(UiR.string.home_duplicate_item)
+    val muxErrorToast = stringResource(UiR.string.error_muxing_failed)
+
+    val continueItem = remember(completedDownloads, playbackState.hasActiveItem, playbackState.isPlaying) {
+        val recent = playbackController?.getMostRecentResumableEntry() ?: return@remember null
+        val match = completedDownloads.firstOrNull {
+            it.id == recent.first && !it.filePath.isNullOrBlank() &&
+                !it.filePath.orEmpty().startsWith("https://", ignoreCase = true)
+        } ?: return@remember null
+        match to recent.second
+    }
+
+    val downloadCurrentStream: (() -> Unit)? =
+        if (enqueueDownloadUseCase != null && playbackState.isRemoteStream && playbackState.activeStream != null) {
+            {
+                val current = playbackState.currentItem
+                val requested = playbackState.activeStream
+                if (current != null && requested != null) {
+                    val audio = if (requested.isVideoOnly) {
+                        requested.companionAudio(playbackState.availableStreams)
+                    } else {
+                        null
+                    }
+                    val primary = if (requested.isVideoOnly && audio == null) {
+                        playbackState.availableStreams.firstOrNull { it.isProgressive }
+                    } else {
+                        requested
+                    }
+                    if (primary == null) {
+                        Toast.makeText(context, muxErrorToast, Toast.LENGTH_SHORT).show()
+                    } else {
+                        val task = DownloadTask(
+                            id = UUID.randomUUID().toString(),
+                            url = current.url,
+                            platform = current.platform,
+                            mediaId = current.mediaId,
+                            title = current.title,
+                            thumbnailUrl = primary.thumbnailUrl ?: current.thumbnailUrl,
+                            status = DownloadStatus.QUEUED,
+                            selectedQuality = primary.quality,
+                            selectedFormat = primary.format,
+                            mimeType = primary.mimeType,
+                            totalBytes = primary.fileSize,
+                            durationSeconds = current.durationSeconds,
+                            artist = current.artist
+                        )
+                        coroutineScope.launch {
+                            try {
+                                enqueueDownloadUseCase(task, primary, audio)
+                                Toast.makeText(context, downloadQueuedToast, Toast.LENGTH_SHORT).show()
+                            } catch (_: AppError.DuplicateDownload) {
+                                Toast.makeText(context, duplicateToast, Toast.LENGTH_SHORT).show()
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    e.localizedMessage ?: downloadQueuedToast,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
+    // Android PiP renders the Activity root window instead of Dialogs.
+    if (isInPipMode && playbackState.hasActiveItem && playbackState.isVideo) {
+        PipVideoSurface(
+            aspectRatio = videoAspectRatio,
+            onAttachSurface = { holder -> playbackController?.attachVideoSurface(holder) }
+        )
+        return
+    }
 
     LaunchedEffect(playbackState.hasActiveItem, playbackState.isVideo) {
         if (!playbackState.hasActiveItem || playbackState.isVideo) {
@@ -90,7 +188,7 @@ fun MediaSaverApp(
         }
     }
 
-    androidx.compose.runtime.LaunchedEffect(sharedUrl) {
+    LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank() && currentRoute != Screen.Home.route) {
             navController.navigate(Screen.Home.route) {
                 popUpTo(navController.graph.findStartDestination().id) {
@@ -235,9 +333,27 @@ fun MediaSaverApp(
                             launchSingleTop = true
                         }
                     },
+                    continueItem = continueItem,
+                    onResumeContinue = playbackController?.let { controller ->
+                        { task ->
+                            val isAudio = task.mimeType?.startsWith("audio/", ignoreCase = true) == true ||
+                                task.selectedFormat?.lowercase() in setOf("m4a", "mp3", "aac", "ogg", "opus")
+                            controller.play(task, listOf(task), isVideo = !isAudio)
+                            if (isAudio) {
+                                showFullAudioPlayer = true
+                            }
+                        }
+                    },
                     onPlayInApp = playbackController?.let { controller ->
-                        { task, queue, isVideo, companionAudioUrl ->
-                            controller.play(task, queue, isVideo, companionAudioUrl)
+                        { task, queue, isVideo, companionAudioUrl, availableStreams, activeStream ->
+                            controller.play(
+                                task = task,
+                                queue = queue,
+                                isVideo = isVideo,
+                                companionAudioUrl = companionAudioUrl,
+                                availableStreams = availableStreams,
+                                activeStream = activeStream
+                            )
                             if (!isVideo) {
                                 showFullAudioPlayer = true
                             }
@@ -288,6 +404,16 @@ fun MediaSaverApp(
                 playbackState.currentItem?.let { item ->
                     openMediaExternally(context, item)
                 }
+            },
+            onDownloadCurrent = downloadCurrentStream,
+            onSetSleepTimerMinutes = playbackController?.let { controller ->
+                { mins -> controller.setSleepTimerMinutes(mins) }
+            },
+            onSetSleepAtEndOfMedia = playbackController?.let { controller ->
+                { controller.setSleepAtEndOfMedia() }
+            },
+            onCancelSleepTimer = playbackController?.let { controller ->
+                { controller.cancelSleepTimer() }
             }
         )
     }
@@ -308,7 +434,29 @@ fun MediaSaverApp(
                     openMediaExternally(context, item)
                 }
             },
-            onClose = { playbackController?.stop() }
+            onClose = { playbackController?.stop() },
+            onEnterPip = onEnterPip?.let { enterPip ->
+                { enterPip(videoAspectRatio) }
+            },
+            onSwitchToBackgroundAudio = playbackController?.let { controller ->
+                {
+                    controller.switchToBackgroundAudio()
+                    showFullAudioPlayer = false
+                }
+            },
+            onSelectQuality = playbackController?.let { controller ->
+                { stream -> controller.switchQuality(stream) }
+            },
+            onDownloadCurrent = downloadCurrentStream,
+            onSetSleepTimerMinutes = playbackController?.let { controller ->
+                { mins -> controller.setSleepTimerMinutes(mins) }
+            },
+            onSetSleepAtEndOfMedia = playbackController?.let { controller ->
+                { controller.setSleepAtEndOfMedia() }
+            },
+            onCancelSleepTimer = playbackController?.let { controller ->
+                { controller.cancelSleepTimer() }
+            }
         )
     }
 }

@@ -27,7 +27,9 @@ class SettingsViewModelTest {
         override suspend fun updateWhatsAppBusinessStatusUri(uri: String?) {}
         override suspend fun updateSaveDownloadHistory(enabled: Boolean) {}
         override suspend fun updateAutoDeleteTempFiles(enabled: Boolean) {}
-        override suspend fun updateThemeMode(themeMode: ThemeMode) {}
+        override suspend fun updateThemeMode(themeMode: ThemeMode) {
+            stateFlow.value = stateFlow.value.copy(themeMode = themeMode)
+        }
         override suspend fun updateLanguageCode(languageCode: String) {
             stateFlow.value = stateFlow.value.copy(languageCode = languageCode.trim().lowercase())
         }
@@ -67,5 +69,19 @@ class SettingsViewModelTest {
 
         updateUseCase.updateMaxDownloadSizeMb(4096)
         assertEquals(2048, getUseCase().first().maxDownloadSizeMb)
+    }
+
+    @Test
+    fun `updateThemeMode persists AMOLED black mode`() = runBlocking {
+        val stateFlow = MutableStateFlow(AppSettings())
+        val repo = fakeRepo(stateFlow)
+        val updateUseCase = UpdateSettingsUseCase(repo)
+        val getUseCase = GetSettingsUseCase(repo)
+
+        updateUseCase.updateThemeMode(ThemeMode.AMOLED)
+        assertEquals(ThemeMode.AMOLED, getUseCase().first().themeMode)
+
+        updateUseCase.resetToDefaults()
+        assertEquals(ThemeMode.SYSTEM, getUseCase().first().themeMode)
     }
 }

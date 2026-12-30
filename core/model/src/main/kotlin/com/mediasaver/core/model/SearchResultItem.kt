@@ -10,5 +10,7 @@ data class SearchResultItem(
     val author: String? = null,
     val thumbnailUrl: String? = null,
     val durationSeconds: Int? = null,
-    val url: String
+    val url: String,
+    val isPlaylist: Boolean = false,
+    val itemCount: Int? = null
 )

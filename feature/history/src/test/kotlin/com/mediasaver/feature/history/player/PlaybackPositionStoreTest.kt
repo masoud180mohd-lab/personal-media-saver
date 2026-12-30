@@ -56,4 +56,19 @@ class PlaybackPositionStoreTest {
         store.savePlaybackSpeed(1.48f)
         assertEquals(1.5f, store.getPlaybackSpeed(), 0.001f)
     }
+
+    @Test
+    fun `getMostRecentEntry returns latest resumable item and skips cleared or completed items`() {
+        assertEquals(null, store.getMostRecentEntry())
+
+        clockMs = 1_000L; store.savePositionMs("first", 12_000L, 120_000L)
+        clockMs = 2_000L; store.savePositionMs("second", 45_000L, 120_000L)
+        clockMs = 3_000L; store.savePositionMs("too_short", 1_000L, 120_000L)
+        clockMs = 4_000L; store.savePositionMs("finished", 118_000L, 120_000L)
+
+        assertEquals("second" to 45_000L, store.getMostRecentEntry())
+
+        store.clearPosition("second")
+        assertEquals("first" to 12_000L, store.getMostRecentEntry())
+    }
 }

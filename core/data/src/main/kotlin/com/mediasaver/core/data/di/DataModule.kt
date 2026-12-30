@@ -5,7 +5,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import com.mediasaver.core.data.repository.SearchHistoryRepositoryImpl
 import com.mediasaver.core.data.repository.SettingsRepositoryImpl
+import com.mediasaver.core.domain.repository.SearchHistoryRepository
 import com.mediasaver.core.domain.repository.SettingsRepository
 import dagger.Binds
 import dagger.Module
@@ -30,6 +32,12 @@ abstract class DataModule {
     abstract fun bindSettingsRepository(
         settingsRepositoryImpl: SettingsRepositoryImpl
     ): SettingsRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindSearchHistoryRepository(
+        searchHistoryRepositoryImpl: SearchHistoryRepositoryImpl
+    ): SearchHistoryRepository
 
     companion object {
         private const val SETTINGS_PREFERENCES_NAME = "app_settings"

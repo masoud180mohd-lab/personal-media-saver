@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.mediasaver.core.common.FileNameSanitizer
 import com.mediasaver.core.common.PlatformDetector
 import com.mediasaver.core.common.UrlValidator
+import com.mediasaver.core.domain.repository.SearchHistoryRepository
 import com.mediasaver.core.domain.search.MediaSearcher
 import com.mediasaver.core.domain.usecase.EnqueueDownloadUseCase
 import com.mediasaver.core.domain.usecase.GetSettingsUseCase
@@ -14,6 +15,7 @@ import com.mediasaver.core.domain.usecase.SearchMediaUseCase
 import com.mediasaver.core.model.DownloadStatus
 import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.PlatformId
+import com.mediasaver.core.model.SearchFilter
 import com.mediasaver.core.model.SearchResultItem
 import com.mediasaver.core.model.companionAudio
 import com.mediasaver.core.model.StreamInfo
@@ -21,14 +23,23 @@ import com.mediasaver.core.model.error.AppError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
+
+private object NoOpSearchHistoryRepository : SearchHistoryRepository {
+    override val recentQueries: Flow<List<String>> = emptyFlow()
+    override suspend fun recordQuery(query: String) {}
+    override suspend fun removeQuery(query: String) {}
+    override suspend fun clearHistory() {}
+}
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
@@ -36,8 +47,24 @@ class HomeViewModel @Inject constructor(
     private val resolveStreamsUseCase: ResolveStreamsUseCase,
     private val enqueueDownloadUseCase: EnqueueDownloadUseCase,
     private val getSettingsUseCase: GetSettingsUseCase,
-    private val searchMediaUseCase: SearchMediaUseCase
+    private val searchMediaUseCase: SearchMediaUseCase,
+    private val searchHistoryRepository: SearchHistoryRepository
 ) : ViewModel() {
+
+    constructor(
+        processUrlUseCase: ProcessUrlUseCase,
+        resolveStreamsUseCase: ResolveStreamsUseCase,
+        enqueueDownloadUseCase: EnqueueDownloadUseCase,
+        getSettingsUseCase: GetSettingsUseCase,
+        searchMediaUseCase: SearchMediaUseCase
+    ) : this(
+        processUrlUseCase = processUrlUseCase,
+        resolveStreamsUseCase = resolveStreamsUseCase,
+        enqueueDownloadUseCase = enqueueDownloadUseCase,
+        getSettingsUseCase = getSettingsUseCase,
+        searchMediaUseCase = searchMediaUseCase,
+        searchHistoryRepository = NoOpSearchHistoryRepository
+    )
 
     constructor(
         processUrlUseCase: ProcessUrlUseCase,
@@ -54,7 +81,8 @@ class HomeViewModel @Inject constructor(
                 override suspend fun search(query: String, limit: Int): Result<List<SearchResultItem>> =
                     Result.success(emptyList())
             }
-        )
+        ),
+        searchHistoryRepository = NoOpSearchHistoryRepository
     )
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -62,13 +90,23 @@ class HomeViewModel @Inject constructor(
 
     private var extraction: Job? = null
     private var searchJob: Job? = null
+    private var loadMoreJob: Job? = null
     private var previewJob: Job? = null
     private var dismissedClipboardUrl: String? = null
+
+    init {
+        viewModelScope.launch {
+            searchHistoryRepository.recentQueries.collect { entries ->
+                _uiState.update { it.copy(recentSearches = entries) }
+            }
+        }
+    }
 
     fun onUrlChange(newUrl: String) {
         if (newUrl == _uiState.value.urlInput) return
         extraction?.cancel()
         searchJob?.cancel()
+        loadMoreJob?.cancel()
         val detected = PlatformDetector.detect(newUrl)
         val trimmedNew = newUrl.trim()
         val shouldClearResults = trimmedNew.isEmpty() || detected != PlatformId.UNKNOWN || HomeUiState.looksLikeUrl(trimmedNew)
@@ -86,6 +124,8 @@ class HomeViewModel @Inject constructor(
                 playlistEnqueueProgress = null,
                 isExtracting = false,
                 isSearching = false,
+                isLoadingMoreSearch = false,
+                nextSearchPageToken = if (shouldClearResults) null else it.nextSearchPageToken,
                 searchResults = if (shouldClearResults) emptyList() else it.searchResults,
                 lastSearchQuery = if (shouldClearResults) null else it.lastSearchQuery,
                 detectedPlatform = detected,
@@ -110,7 +150,7 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun searchMedia(query: String) {
+    fun searchMedia(query: String, filter: SearchFilter = _uiState.value.searchFilter) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Please enter a search query.") }
@@ -118,6 +158,7 @@ class HomeViewModel @Inject constructor(
         }
         extraction?.cancel()
         searchJob?.cancel()
+        loadMoreJob?.cancel()
         searchJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -125,6 +166,9 @@ class HomeViewModel @Inject constructor(
                     detectedPlatform = PlatformId.UNKNOWN,
                     isExtracting = false,
                     isSearching = true,
+                    isLoadingMoreSearch = false,
+                    searchFilter = filter,
+                    nextSearchPageToken = null,
                     errorMessage = null,
                     mediaInfo = null,
                     availableStreams = emptyList(),
@@ -135,13 +179,19 @@ class HomeViewModel @Inject constructor(
                     lastSearchQuery = trimmed
                 )
             }
-            val result = searchMediaUseCase(trimmed)
-            result.onSuccess { items ->
+            searchHistoryRepository.recordQuery(trimmed)
+            val result = searchMediaUseCase.searchPage(
+                rawQuery = trimmed,
+                filter = filter,
+                pageToken = null
+            )
+            result.onSuccess { page ->
                 _uiState.update {
                     it.copy(
                         isSearching = false,
-                        searchResults = items,
-                        errorMessage = if (items.isEmpty()) "No matching videos or songs found." else null
+                        searchResults = page.items,
+                        nextSearchPageToken = page.nextPageToken,
+                        errorMessage = if (page.items.isEmpty()) "No matching videos or songs found." else null
                     )
                 }
             }.onFailure { error ->
@@ -149,6 +199,7 @@ class HomeViewModel @Inject constructor(
                     it.copy(
                         isSearching = false,
                         searchResults = emptyList(),
+                        nextSearchPageToken = null,
                         errorMessage = error.localizedMessage ?: "Search failed. Check your connection and try again."
                     )
                 }
@@ -156,14 +207,68 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun onSelectSearchFilter(filter: SearchFilter) {
+        val activeQuery = _uiState.value.lastSearchQuery
+        if (_uiState.value.searchFilter == filter) return
+        _uiState.update { it.copy(searchFilter = filter) }
+        if (!activeQuery.isNullOrBlank()) {
+            searchMedia(activeQuery, filter)
+        }
+    }
+
+    fun loadMoreSearchResults() {
+        val state = _uiState.value
+        val query = state.lastSearchQuery ?: return
+        val token = state.nextSearchPageToken ?: return
+        if (state.isLoadingMoreSearch || state.isSearching) return
+
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMoreSearch = true, errorMessage = null) }
+            val result = searchMediaUseCase.searchPage(
+                rawQuery = query,
+                filter = state.searchFilter,
+                pageToken = token
+            )
+            result.onSuccess { page ->
+                _uiState.update { current ->
+                    val merged = (current.searchResults + page.items).distinctBy { it.id }
+                    current.copy(
+                        isLoadingMoreSearch = false,
+                        searchResults = merged,
+                        nextSearchPageToken = page.nextPageToken
+                    )
+                }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingMoreSearch = false,
+                        errorMessage = error.localizedMessage ?: "Search failed. Check your connection and try again."
+                    )
+                }
+            }
+        }
+    }
+
+    fun onRemoveRecentSearch(query: String) {
+        viewModelScope.launch { searchHistoryRepository.removeQuery(query) }
+    }
+
+    fun onClearRecentSearches() {
+        viewModelScope.launch { searchHistoryRepository.clearHistory() }
+    }
+
     fun onSelectSearchResult(item: SearchResultItem) {
         searchJob?.cancel()
+        loadMoreJob?.cancel()
         previewJob?.cancel()
         _uiState.update {
             it.copy(
                 urlInput = item.url,
                 detectedPlatform = item.platform,
                 isSearching = false,
+                isLoadingMoreSearch = false,
+                nextSearchPageToken = null,
                 loadingPlaybackItemId = null,
                 searchResults = emptyList(),
                 lastSearchQuery = null,
@@ -199,13 +304,23 @@ class HomeViewModel @Inject constructor(
         )
         _uiState.update {
             it.copy(
-                pendingOnlinePlayback = OnlinePlaybackRequest(task, plan.isVideo, plan.companionAudio?.url),
+                pendingOnlinePlayback = OnlinePlaybackRequest(
+                    task = task,
+                    isVideo = plan.isVideo,
+                    companionAudioUrl = plan.companionAudio?.url,
+                    availableStreams = state.availableStreams,
+                    activeStream = stream
+                ),
                 errorMessage = null
             )
         }
     }
 
     fun playSearchResult(item: SearchResultItem) {
+        if (item.isPlaylist) {
+            onSelectSearchResult(item)
+            return
+        }
         previewJob?.cancel()
         previewJob = viewModelScope.launch {
             _uiState.update { it.copy(loadingPlaybackItemId = item.id, errorMessage = null) }
@@ -240,7 +355,13 @@ class HomeViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         loadingPlaybackItemId = null,
-                        pendingOnlinePlayback = OnlinePlaybackRequest(task, plan.isVideo, plan.companionAudio?.url),
+                        pendingOnlinePlayback = OnlinePlaybackRequest(
+                            task = task,
+                            isVideo = plan.isVideo,
+                            companionAudioUrl = plan.companionAudio?.url,
+                            availableStreams = streams,
+                            activeStream = stream
+                        ),
                         errorMessage = null
                     )
                 }

@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [33])
+@Config(sdk = [33], qualifiers = "w411dp-h915dp")
 class HomeUiTest {
 
     @get:Rule
@@ -432,5 +432,88 @@ class HomeUiTest {
 
         composeTestRule.onNodeWithText("Watch Preview").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(previewClicked)
+    }
+
+    @Test
+    fun `HomeScreenContent displays search filters, load more, recent searches, playlist badge and continue card`() {
+        val playlistItem = com.mediasaver.core.model.SearchResultItem(
+            id = "PLdemo123456",
+            platform = PlatformId.YOUTUBE,
+            title = "Arabic Grammar Course",
+            author = "Academy",
+            url = "https://www.youtube.com/playlist?list=PLdemo123456",
+            isPlaylist = true,
+            itemCount = 14
+        )
+        var selectedFilter: com.mediasaver.core.model.SearchFilter? = null
+        var loadMoreClicked = false
+
+        composeTestRule.setContent {
+            HomeScreenContent(
+                uiState = HomeUiState(
+                    urlInput = "arabic",
+                    searchFilter = com.mediasaver.core.model.SearchFilter.PLAYLIST,
+                    searchResults = listOf(playlistItem),
+                    nextSearchPageToken = "tok_next"
+                ),
+                snackbarHostState = SnackbarHostState(),
+                onUrlChange = {},
+                onProcessUrl = {},
+                onPaste = {},
+                onSelectStream = {},
+                onStartDownload = {},
+                onStartBatchDownload = {},
+                onSelectSearchFilter = { selectedFilter = it },
+                onLoadMoreSearch = { loadMoreClicked = true }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Short <4m").performScrollTo().performClick()
+        assertEquals(com.mediasaver.core.model.SearchFilter.SHORT, selectedFilter)
+        composeTestRule.onNodeWithText("Playlist • 14 videos").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Watch Preview").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Load More").performScrollTo().performClick()
+        assertTrue(loadMoreClicked)
+    }
+
+    @Test
+    fun `HomeScreenContent displays recent searches and continue watching card when idle`() {
+        val task = com.mediasaver.core.model.DownloadTask(
+            id = "saved_1",
+            url = "https://www.youtube.com/watch?v=abc",
+            platform = PlatformId.YOUTUBE,
+            mediaId = "abc",
+            title = "Evening Lecture",
+            status = com.mediasaver.core.model.DownloadStatus.COMPLETED,
+            durationSeconds = 600,
+            filePath = "/storage/lecture.mp4"
+        )
+        var resumedTask: com.mediasaver.core.model.DownloadTask? = null
+        var clickedRecent: String? = null
+
+        composeTestRule.setContent {
+            HomeScreenContent(
+                uiState = HomeUiState(recentSearches = listOf("Tafsir", "Swahili Nasheed")),
+                snackbarHostState = SnackbarHostState(),
+                onUrlChange = {},
+                onProcessUrl = {},
+                onPaste = {},
+                onSelectStream = {},
+                onStartDownload = {},
+                onStartBatchDownload = {},
+                onSelectRecentSearch = { clickedRecent = it },
+                continueItem = task to 120_000L,
+                onResumeContinue = { resumedTask = it }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Continue Watching").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Evening Lecture").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Resume").performScrollTo().performClick()
+        assertEquals(task, resumedTask)
+
+        composeTestRule.onNodeWithText("Recent Searches").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Tafsir").performScrollTo().performClick()
+        assertEquals("Tafsir", clickedRecent)
     }
 }

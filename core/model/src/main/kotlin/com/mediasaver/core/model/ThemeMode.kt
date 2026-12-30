@@ -6,5 +6,6 @@ package com.mediasaver.core.model
 enum class ThemeMode {
     SYSTEM,
     LIGHT,
-    DARK
+    DARK,
+    AMOLED
 }
