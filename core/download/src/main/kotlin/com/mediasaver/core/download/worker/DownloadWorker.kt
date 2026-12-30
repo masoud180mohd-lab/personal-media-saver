@@ -20,6 +20,7 @@ import com.mediasaver.core.storage.MediaStoreManager
 import com.mediasaver.core.storage.TempFileManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -286,7 +287,7 @@ class DownloadWorker @Inject constructor(
             PlatformId.TWITTER -> "https://x.com" to PlatformWebDomain("x.com", "twitter.com", "t.co", "twimg.com")
             PlatformId.PINTEREST -> "https://www.pinterest.com" to PlatformWebDomain("pinterest.com", "pinimg.com", "pin.it")
             PlatformId.REDDIT -> "https://www.reddit.com" to PlatformWebDomain("reddit.com", "redd.it", "redditmedia.com")
-            PlatformId.SOUNDCLOUD -> "https://soundcloud.com" to PlatformWebDomain("soundcloud.com", "sndcdn.com")
+            PlatformId.SOUNDCLOUD -> "https://soundcloud.com" to PlatformWebDomain("soundcloud.com", "sndcdn.com", "soundcloud.cloud")
             PlatformId.YOUTUBE -> "https://www.youtube.com" to PlatformWebDomain("youtube.com", "googlevideo.com")
             PlatformId.TIKTOK -> "https://www.tiktok.com" to PlatformWebDomain(
                 "tiktok.com", "tiktokcdn.com", "tiktokcdn-us.com",
@@ -389,6 +390,16 @@ class DownloadWorker @Inject constructor(
     ): MediaPayload = withContext(Dispatchers.IO) {
         val effectiveMaxBytes = maxDownloadSizeBytes.coerceIn(1L, SecurityUtils.MAX_DOWNLOAD_SIZE_BYTES)
         val streamUrl = stream.url
+        if (streamUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)) {
+            return@withContext downloadHlsVodToFile(
+                downloadId = downloadId,
+                stream = stream,
+                destinationFile = destinationFile,
+                platform = platform,
+                maxDownloadSizeBytes = effectiveMaxBytes,
+                priorBytes = priorBytes
+            )
+        }
         if (platform == PlatformId.YOUTUBE &&
             streamUrl.toHttpUrlOrNull()?.queryParameter("c")?.equals("VISIONOS", ignoreCase = true) == true
         ) {
@@ -705,5 +716,174 @@ class DownloadWorker @Inject constructor(
             return@withContext verifiedKind ?: throw AppError.DownloadFailed(null)
         }
         throw AppError.DownloadFailed(null)
+    }
+
+    private suspend fun downloadHlsVodToFile(
+        downloadId: String,
+        stream: StreamInfo,
+        destinationFile: File,
+        platform: PlatformId,
+        maxDownloadSizeBytes: Long,
+        priorBytes: Long
+    ): MediaPayload = withContext(Dispatchers.IO) {
+        val playlistHttpUrl = stream.url.toHttpUrlOrNull()
+            ?: throw AppError.DownloadFailed(null, userMessage = "Invalid HLS playlist URL.")
+
+        val playlistText = okHttpClient.newCall(buildRequest(stream.url, platform)).execute().use { resp ->
+            if (!resp.isSuccessful) throw AppError.DownloadFailed(resp.code)
+            val body = resp.body ?: throw AppError.DownloadFailed(null)
+            if (body.source().request(MAX_HLS_PLAYLIST_BYTES + 1L)) {
+                throw AppError.DownloadFailed(null, userMessage = "HLS playlist is too large.")
+            }
+            body.string()
+        }
+
+        val segmentUrls = parseHlsVodSegments(playlistText, playlistHttpUrl)
+        val totalSegments = segmentUrls.size
+        var downloadedBytes = 0L
+        var speedStartTime = System.currentTimeMillis()
+        var speedBytesSample = 0L
+        var currentSpeed = 0L
+        var lastEmitTime = 0L
+
+        destinationFile.parentFile?.mkdirs()
+        FileOutputStream(destinationFile, false).use { output ->
+            segmentUrls.forEachIndexed { index, segmentUrl ->
+                currentCoroutineContext().ensureActive()
+                okHttpClient.newCall(buildRequest(segmentUrl, platform)).execute().use { segResp ->
+                    if (!segResp.isSuccessful) throw AppError.DownloadFailed(segResp.code)
+                    val segBody = segResp.body ?: throw AppError.DownloadFailed(null)
+                    val segLen = segBody.contentLength().takeIf { it > 0L }
+                    if (segLen != null && priorBytes + downloadedBytes + segLen > maxDownloadSizeBytes) {
+                        throw fileSizeLimitError(priorBytes + downloadedBytes + segLen, maxDownloadSizeBytes)
+                    }
+                    if (segLen != null && !tempFileManager.hasAvailableStorage(segLen)) {
+                        throw AppError.StorageFull(segLen)
+                    }
+                    segBody.byteStream().use { input ->
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            downloadedBytes += read
+                            if (priorBytes + downloadedBytes > maxDownloadSizeBytes) {
+                                throw fileSizeLimitError(priorBytes + downloadedBytes, maxDownloadSizeBytes)
+                            }
+                            output.write(buffer, 0, read)
+                            speedBytesSample += read
+                        }
+                    }
+                }
+                val now = System.currentTimeMillis()
+                val elapsed = now - speedStartTime
+                if (elapsed >= 500L) {
+                    currentSpeed = ((speedBytesSample * 1000L) / elapsed).coerceAtLeast(0L)
+                    speedStartTime = now
+                    speedBytesSample = 0L
+                }
+                if (now - lastEmitTime >= 250L || index == totalSegments - 1) {
+                    lastEmitTime = now
+                    val pct = (((index + 1).toDouble() / totalSegments) * 99.0).toInt().coerceIn(0, 99)
+                    downloadDao.updateProgress(downloadId, downloadedBytes, null)
+                    _progressFlow.emit(
+                        DownloadProgress(
+                            downloadId = downloadId,
+                            bytesDownloaded = downloadedBytes,
+                            totalBytes = null,
+                            progressPercent = pct,
+                            speedBytesPerSec = currentSpeed
+                        )
+                    )
+                }
+            }
+            output.fd.sync()
+        }
+
+        if (!destinationFile.exists() || destinationFile.length() < 12L) {
+            throw AppError.DownloadFailed(null, userMessage = "Downloaded audio stream is empty.")
+        }
+        val header = ByteArray(12)
+        FileInputStream(destinationFile).use { input ->
+            java.io.DataInputStream(input).readFully(header)
+        }
+        val kind = MediaPayload.verify(null, header, stream)
+
+        if (kind == MediaPayload.M4A) {
+            val remuxedFile = tempFileManager.createTempDownloadFile(downloadId, "_remux.tmp")
+            try {
+                val remuxResult = muxingEngine.remuxAudio(destinationFile, remuxedFile)
+                if (remuxResult.isSuccess && remuxedFile.exists() && remuxedFile.length() > 0L) {
+                    if (destinationFile.exists()) destinationFile.delete()
+                    if (!remuxedFile.renameTo(destinationFile)) {
+                        remuxedFile.copyTo(destinationFile, overwrite = true)
+                        remuxedFile.delete()
+                    }
+                } else {
+                    remuxedFile.delete()
+                }
+            } catch (e: CancellationException) {
+                remuxedFile.delete()
+                throw e
+            } finally {
+                if (remuxedFile.exists()) remuxedFile.delete()
+            }
+        }
+        kind
+    }
+
+    companion object {
+        private const val MAX_HLS_PLAYLIST_BYTES = 2L * 1024L * 1024L
+        private const val MAX_HLS_SEGMENTS = 2_000
+        private val HLS_MAP_URI_REGEX = Regex("""URI="([^"]+)"""")
+
+        internal fun parseHlsVodSegments(
+            playlistText: String,
+            baseUrl: okhttp3.HttpUrl
+        ): List<String> {
+            val lines = playlistText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            var initMapUrl: String? = null
+            val segments = mutableListOf<String>()
+
+            for (line in lines) {
+                when {
+                    line.startsWith("#EXT-X-KEY:", ignoreCase = true) -> {
+                        if (!line.contains("METHOD=NONE", ignoreCase = true)) {
+                            throw AppError.DownloadFailed(
+                                null,
+                                userMessage = "Encrypted media streams are not supported."
+                            )
+                        }
+                    }
+                    line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true) -> {
+                        throw AppError.DownloadFailed(
+                            null,
+                            userMessage = "Unsupported master playlist."
+                        )
+                    }
+                    line.startsWith("#EXT-X-MAP:", ignoreCase = true) -> {
+                        val rawUri = HLS_MAP_URI_REGEX.find(line)?.groupValues?.getOrNull(1)
+                            ?: throw AppError.DownloadFailed(null, userMessage = "Invalid HLS init map.")
+                        val resolved = baseUrl.resolve(rawUri)?.takeIf { it.isHttps }?.toString()
+                            ?: throw AppError.DownloadFailed(null, userMessage = "Unapproved HLS init URL.")
+                        initMapUrl = resolved
+                    }
+                    line.startsWith("#") -> Unit
+                    else -> {
+                        val resolved = baseUrl.resolve(line)?.takeIf { it.isHttps }?.toString()
+                            ?: throw AppError.DownloadFailed(null, userMessage = "Unapproved HLS segment URL.")
+                        segments.add(resolved)
+                        if (segments.size > MAX_HLS_SEGMENTS) {
+                            throw AppError.DownloadFailed(null, userMessage = "HLS playlist exceeds segment limit.")
+                        }
+                    }
+                }
+            }
+
+            if (segments.isEmpty()) {
+                throw AppError.DownloadFailed(null, userMessage = "HLS playlist contains no media segments.")
+            }
+            return listOfNotNull(initMapUrl) + segments
+        }
     }
 }

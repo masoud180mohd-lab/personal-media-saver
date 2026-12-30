@@ -9,7 +9,7 @@ import com.mediasaver.core.model.StorageOverview
  */
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
-    val appVersion: String = "1.5.0",
+    val appVersion: String = "1.5.1",
     val userMessage: String? = null,
     val storageOverview: StorageOverview = StorageOverview(),
     val isBusyMaintenance: Boolean = false,

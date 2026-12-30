@@ -33,6 +33,15 @@ interface MuxingEngine {
         outputFile: File,
         onProgress: ((progressPercent: Int) -> Unit)? = null
     ): Result<File>
+
+    /**
+     * Remuxes a fragmented or container audio file (e.g., HLS fMP4) into a standard seekable M4A
+     * without re-encoding.
+     */
+    suspend fun remuxAudio(
+        inputFile: File,
+        outputFile: File
+    ): Result<File> = Result.success(inputFile)
 }
 
 @Singleton
@@ -104,6 +113,70 @@ class DefaultMuxingEngine @Inject constructor() : MuxingEngine {
             if (!complete) outputFile.delete()
         }
     }
+
+    override suspend fun remuxAudio(inputFile: File, outputFile: File): Result<File> =
+        withContext(Dispatchers.IO) {
+            var complete = false
+            try {
+                withExtractor(inputFile) { extractor ->
+                    val audioFormat = select(extractor, "audio/")
+                    val muxer = MediaMuxer(outputFile.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                    try {
+                        val audioTrack = muxer.addTrack(audioFormat)
+                        val maxInput = if (audioFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                            audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).coerceIn(65_536, MAX_SAMPLE)
+                        } else {
+                            2 * 1024 * 1024
+                        }
+                        var buffer = ByteBuffer.allocateDirect(maxInput)
+                        val info = MediaCodec.BufferInfo()
+                        check(extractor.sampleTime >= 0) { "Empty audio input track" }
+                        muxer.start()
+                        while (extractor.sampleTime >= 0) {
+                            ensureActive()
+                            if (Build.VERSION.SDK_INT >= 28 && extractor.sampleSize > buffer.capacity()) {
+                                require(extractor.sampleSize <= MAX_SAMPLE) { "Oversized audio sample" }
+                                buffer = ByteBuffer.allocateDirect(extractor.sampleSize.toInt())
+                            }
+                            buffer.clear()
+                            val bytes = extractor.readSampleData(buffer, 0)
+                            check(bytes in 1..buffer.capacity()) { "Unreadable audio sample" }
+                            check(extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED == 0) {
+                                "Encrypted audio track"
+                            }
+                            val flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+                                MediaCodec.BUFFER_FLAG_KEY_FRAME
+                            } else {
+                                0
+                            }
+                            info.set(0, bytes, extractor.sampleTime, flags)
+                            muxer.writeSampleData(audioTrack, buffer, info)
+                            extractor.advance()
+                        }
+                        muxer.stop()
+                    } finally {
+                        muxer.release()
+                    }
+                }
+                ensureActive()
+                withExtractor(outputFile) { output ->
+                    val mimes = (0 until output.trackCount).mapNotNull {
+                        output.getTrackFormat(it).getString(MediaFormat.KEY_MIME)
+                    }
+                    check(mimes.any { it.startsWith("audio/") }) {
+                        "Remuxed output is missing an audio track"
+                    }
+                }
+                complete = true
+                Result.success(outputFile)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(AppError.MuxingFailed(e))
+            } finally {
+                if (!complete) outputFile.delete()
+            }
+        }
 
     internal fun verifyOutput(file: File) {
         withExtractor(file) { output ->

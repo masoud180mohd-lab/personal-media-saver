@@ -25,7 +25,7 @@ object SoundCloudUrlParser {
     internal val assetHosts = setOf("a-v2.sndcdn.com", "i1.sndcdn.com", "cf-media.sndcdn.com")
 
     internal val pageScope = PlatformWebDomain("soundcloud.com")
-    internal val cdnScope = PlatformWebDomain("soundcloud.com", "sndcdn.com")
+    internal val cdnScope = PlatformWebDomain("soundcloud.com", "sndcdn.com", "soundcloud.cloud")
 
     private val segmentRegex = Regex("[A-Za-z0-9._-]{1,120}")
     private val shortTokenRegex = Regex("[A-Za-z0-9_-]{3,48}")
@@ -51,7 +51,8 @@ object SoundCloudUrlParser {
 
     internal fun isApprovedCdnHost(host: String): Boolean {
         val lower = host.lowercase()
-        return lower == "sndcdn.com" || lower.endsWith(".sndcdn.com")
+        return lower == "sndcdn.com" || lower.endsWith(".sndcdn.com") ||
+            lower == "soundcloud.cloud" || lower.endsWith(".soundcloud.cloud")
     }
 
     internal fun isApprovedDestination(host: String): Boolean {

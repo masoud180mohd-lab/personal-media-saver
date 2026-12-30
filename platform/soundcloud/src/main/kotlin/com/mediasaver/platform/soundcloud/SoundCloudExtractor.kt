@@ -33,6 +33,15 @@ class SoundCloudExtractor @Inject constructor(
 ) {
     private val client = okHttpClient.soundCloudClient()
 
+    @Volatile
+    private var cachedClientId: String? = null
+
+    private sealed class StreamResolveOutcome {
+        data class Resolved(val url: String) : StreamResolveOutcome()
+        data object AuthRejected : StreamResolveOutcome()
+        data object Unavailable : StreamResolveOutcome()
+    }
+
     suspend fun extract(trackPathOrUrl: String): Result<SoundCloudMedia> {
         val canonicalUrl = if (trackPathOrUrl.startsWith("https://", ignoreCase = true)) {
             SoundCloudUrlParser.extractTrackPath(trackPathOrUrl)
@@ -78,26 +87,42 @@ class SoundCloudExtractor @Inject constructor(
             )
             val trackAuth = soundEntry.text("track_authorization")
 
-            val transcodings = soundEntry.obj("media")?.list("transcodings")
+            val rawTranscodings = soundEntry.obj("media")?.list("transcodings")
                 ?.mapNotNull { it as? ScObj }
                 .orEmpty()
                 .filter { tc ->
-                    val protocol = tc.obj("format")?.text("protocol")?.lowercase()
-                    protocol == "progressive"
+                    val format = tc.obj("format")
+                    val protocol = format?.text("protocol")?.lowercase()
+                    val mime = format?.text("mime_type")?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+                    when (protocol) {
+                        "progressive" -> true
+                        "hls" -> mime.startsWith("audio/mp4") ||
+                            mime.startsWith("audio/mpeg") ||
+                            mime.startsWith("audio/ogg")
+                        else -> false
+                    }
                 }
+
+            // Prefer full (non-snipped) streams whenever any are available.
+            val nonSnipped = rawTranscodings.filter { it["snipped"] != true }
+            val transcodings = (if (nonSnipped.isNotEmpty()) nonSnipped else rawTranscodings)
                 .sortedWith(
                     compareByDescending<ScObj> {
-                        val mime = it.obj("format")?.text("mime_type")?.lowercase().orEmpty()
-                        mime.startsWith("audio/mpeg")
+                        it.obj("format")?.text("protocol")?.equals("progressive", ignoreCase = true) == true
                     }.thenByDescending {
-                        val mime = it.obj("format")?.text("mime_type")?.lowercase().orEmpty()
-                        mime.startsWith("audio/mp4")
+                        val protocol = it.obj("format")?.text("protocol")?.lowercase()
+                        val mime = it.obj("format")?.text("mime_type")?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+                        if (protocol == "progressive") mime.startsWith("audio/mpeg") else mime.startsWith("audio/mp4")
+                    }.thenByDescending {
+                        presetBitrate(it.text("preset")) ?: 0
                     }
                 )
 
             if (transcodings.isEmpty()) throw failed()
 
-            val clientId = discoverPublicClientId(html) ?: throw failed()
+            var clientId = cachedClientId ?: discoverPublicClientId(html)?.also { cachedClientId = it }
+                ?: throw failed()
+            var retriedFreshClientId = false
 
             val streams = mutableListOf<StreamInfo>()
             for (tc in transcodings) {
@@ -105,15 +130,35 @@ class SoundCloudExtractor @Inject constructor(
                 val tcHttpUrl = SoundCloudUrlParser.https(rawTcUrl)?.takeIf {
                     it.host.equals(SoundCloudUrlParser.apiHost, ignoreCase = true)
                 } ?: continue
+                val protocol = tc.obj("format")?.text("protocol")?.lowercase()
+                val isHls = protocol == "hls"
+                val preset = tc.text("preset")?.lowercase()
 
-                val resolvedStreamUrl = resolveProgressiveStreamUrl(
+                var outcome = resolveStreamUrl(
                     transcodingUrl = tcHttpUrl.toString(),
                     clientId = clientId,
-                    trackAuthorization = trackAuth
-                ) ?: continue
+                    trackAuthorization = trackAuth,
+                    isHls = isHls
+                )
+                if (outcome is StreamResolveOutcome.AuthRejected && !retriedFreshClientId) {
+                    retriedFreshClientId = true
+                    cachedClientId = null
+                    val freshId = discoverPublicClientId(html)
+                    if (!freshId.isNullOrBlank()) {
+                        clientId = freshId
+                        cachedClientId = freshId
+                        outcome = resolveStreamUrl(
+                            transcodingUrl = tcHttpUrl.toString(),
+                            clientId = clientId,
+                            trackAuthorization = trackAuth,
+                            isHls = isHls
+                        )
+                    }
+                }
+                val resolvedStreamUrl = (outcome as? StreamResolveOutcome.Resolved)?.url ?: continue
 
                 val rawMime = tc.obj("format")?.text("mime_type")?.substringBefore(';')?.trim()?.lowercase()
-                val (format, mimeType, label) = mapAudioFormat(rawMime, resolvedStreamUrl)
+                val (format, mimeType, label, bitrate) = mapAudioFormat(rawMime, preset, resolvedStreamUrl)
                 streams.add(
                     StreamInfo(
                         url = resolvedStreamUrl,
@@ -122,7 +167,7 @@ class SoundCloudExtractor @Inject constructor(
                         mimeType = mimeType,
                         isVideoOnly = false,
                         isAudioOnly = true,
-                        bitrate = if (format == "mp3") 128_000 else null,
+                        bitrate = bitrate,
                         thumbnailUrl = thumbnailUrl
                     )
                 )
@@ -183,11 +228,12 @@ class SoundCloudExtractor @Inject constructor(
         return null
     }
 
-    private suspend fun resolveProgressiveStreamUrl(
+    private suspend fun resolveStreamUrl(
         transcodingUrl: String,
         clientId: String,
-        trackAuthorization: String?
-    ): String? {
+        trackAuthorization: String?,
+        isHls: Boolean
+    ): StreamResolveOutcome {
         val builtUrl = transcodingUrl.toHttpUrlOrNull()?.newBuilder()
             ?.addQueryParameter("client_id", clientId)
             ?.apply {
@@ -196,44 +242,62 @@ class SoundCloudExtractor @Inject constructor(
                 }
             }
             ?.build()
-            ?: return null
+            ?: return StreamResolveOutcome.Unavailable
 
         return try {
             client.readSoundCloud(
                 soundCloudRequest(builtUrl.toString(), SoundCloudUrlParser.pageScope, "application/json").build()
             ) { response ->
                 when (response.code) {
+                    401, 403 -> return@readSoundCloud StreamResolveOutcome.AuthRejected
                     429, in 500..599 -> throw AppError.NetworkError(IOException("HTTP ${response.code}"))
                 }
-                if (!response.isSuccessful) return@readSoundCloud null
-                val body = response.body ?: return@readSoundCloud null
-                if (body.source().request(MAX_API_JSON_BYTES + 1L)) return@readSoundCloud null
-                val obj = SoundCloudJsonReader(body.string()).root() as? ScObj ?: return@readSoundCloud null
-                val rawMediaUrl = obj.text("url") ?: return@readSoundCloud null
-                SoundCloudUrlParser.https(rawMediaUrl)?.takeIf {
-                    SoundCloudUrlParser.isApprovedCdnHost(it.host) &&
-                        !it.encodedPath.endsWith(".m3u8", ignoreCase = true)
+                if (!response.isSuccessful) return@readSoundCloud StreamResolveOutcome.Unavailable
+                val body = response.body ?: return@readSoundCloud StreamResolveOutcome.Unavailable
+                if (body.source().request(MAX_API_JSON_BYTES + 1L)) return@readSoundCloud StreamResolveOutcome.Unavailable
+                val obj = SoundCloudJsonReader(body.string()).root() as? ScObj
+                    ?: return@readSoundCloud StreamResolveOutcome.Unavailable
+                val rawMediaUrl = obj.text("url") ?: return@readSoundCloud StreamResolveOutcome.Unavailable
+                val approved = SoundCloudUrlParser.https(rawMediaUrl)?.takeIf { url ->
+                    SoundCloudUrlParser.isApprovedCdnHost(url.host) &&
+                        (isHls || !url.encodedPath.endsWith(".m3u8", ignoreCase = true))
                 }?.toString()
+                if (approved != null) StreamResolveOutcome.Resolved(approved) else StreamResolveOutcome.Unavailable
             }
         } catch (e: AppError) {
             throw e
         } catch (_: IOException) {
-            null
+            StreamResolveOutcome.Unavailable
         } catch (_: IllegalArgumentException) {
-            null
+            StreamResolveOutcome.Unavailable
         }
     }
 
-    private fun mapAudioFormat(rawMime: String?, url: String): Triple<String, String, String> {
+    private data class MappedAudioFormat(
+        val format: String,
+        val mimeType: String,
+        val label: String,
+        val bitrate: Int?
+    )
+
+    private fun presetBitrate(preset: String?): Int? {
+        val lower = preset?.lowercase() ?: return null
+        val match = PRESET_BITRATE_REGEX.find(lower) ?: return null
+        return match.groupValues[1].toIntOrNull()?.times(1_000)
+    }
+
+    private fun mapAudioFormat(rawMime: String?, preset: String?, url: String): MappedAudioFormat {
         val cleanPath = url.substringBefore('?').lowercase()
         return when {
+            preset == "aac_160k" -> MappedAudioFormat("m4a", "audio/mp4", "AAC 160k", 160_000)
+            preset == "aac_96k" -> MappedAudioFormat("m4a", "audio/mp4", "AAC 96k", 96_000)
             rawMime == "audio/mpeg" || cleanPath.endsWith(".mp3") ->
-                Triple("mp3", "audio/mpeg", "MP3 Audio")
+                MappedAudioFormat("mp3", "audio/mpeg", "MP3 128k", 128_000)
             rawMime == "audio/mp4" || rawMime == "audio/aac" || cleanPath.endsWith(".m4a") ->
-                Triple("m4a", "audio/mp4", "AAC Audio")
+                MappedAudioFormat("m4a", "audio/mp4", "AAC Audio", presetBitrate(preset))
             rawMime == "audio/ogg" || cleanPath.endsWith(".ogg") || cleanPath.endsWith(".opus") ->
-                Triple("ogg", "audio/ogg", "OGG Audio")
-            else -> Triple("mp3", "audio/mpeg", "Audio")
+                MappedAudioFormat("ogg", "audio/ogg", "OGG Audio", presetBitrate(preset))
+            else -> MappedAudioFormat("mp3", "audio/mpeg", "Audio", presetBitrate(preset))
         }
     }
 
@@ -254,8 +318,9 @@ class SoundCloudExtractor @Inject constructor(
             """<script[^>]+src=["'](https://a-v2\.sndcdn\.com/assets/[^"']+\.js)["']""",
             RegexOption.IGNORE_CASE
         )
-        private val SCRIPT_CLIENT_ID_REGEX = Regex("""client_id\s*:\s*["']([A-Za-z0-9]{20,64})["']""")
+        private val SCRIPT_CLIENT_ID_REGEX = Regex("""client_id\s*[:=]\s*["']?([A-Za-z0-9]{20,64})["']?""")
         private val INLINE_CLIENT_ID_REGEX = Regex("""client_id=([A-Za-z0-9]{20,64})""")
+        private val PRESET_BITRATE_REGEX = Regex("""(\d{2,3})k""")
 
         internal fun extractHydrationJson(html: String): String? {
             val marker = "window.__sc_hydration"
