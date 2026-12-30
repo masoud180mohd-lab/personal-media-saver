@@ -365,4 +365,72 @@ class HomeUiTest {
         composeTestRule.onNodeWithText("Me at the zoo").performScrollTo().performClick()
         assertEquals(sample, selected)
     }
+
+    @Test
+    fun `HomeScreenContent dispatches onPlaySearchResult and onPlayPreview`() {
+        val sample = com.mediasaver.core.model.SearchResultItem(
+            id = "jNQXAC9IVRw",
+            platform = PlatformId.YOUTUBE,
+            title = "Me at the zoo",
+            author = "jawed",
+            durationSeconds = 19,
+            url = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        )
+        var playedItem: com.mediasaver.core.model.SearchResultItem? = null
+
+        composeTestRule.setContent {
+            HomeScreenContent(
+                uiState = HomeUiState(
+                    urlInput = "zoo",
+                    searchResults = listOf(sample)
+                ),
+                snackbarHostState = SnackbarHostState(),
+                onUrlChange = {},
+                onProcessUrl = {},
+                onPaste = {},
+                onSelectStream = {},
+                onStartDownload = {},
+                onStartBatchDownload = {},
+                onPlaySearchResult = { playedItem = it }
+            )
+        }
+
+        composeTestRule.onNodeWithContentDescription("Watch Preview").performScrollTo().performClick()
+        assertEquals(sample, playedItem)
+    }
+
+    @Test
+    fun `HomeScreenContent shows Watch Preview button on playable MediaPreview`() {
+        val stream = StreamInfo(url = "https://cdn.example/360.mp4", quality = "360p", format = "mp4", mimeType = "video/mp4")
+        val media = MediaInfo(
+            id = "1",
+            platform = PlatformId.YOUTUBE,
+            title = "Previewable Video",
+            sourceUrl = "https://www.youtube.com/watch?v=1"
+        )
+        var previewClicked = false
+
+        composeTestRule.setContent {
+            HomeScreenContent(
+                uiState = HomeUiState(
+                    urlInput = media.sourceUrl,
+                    detectedPlatform = PlatformId.YOUTUBE,
+                    mediaInfo = media,
+                    availableStreams = listOf(stream),
+                    selectedStream = stream
+                ),
+                snackbarHostState = SnackbarHostState(),
+                onUrlChange = {},
+                onProcessUrl = {},
+                onPaste = {},
+                onSelectStream = {},
+                onStartDownload = {},
+                onStartBatchDownload = {},
+                onPlayPreview = { previewClicked = true }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Watch Preview").performScrollTo().assertIsDisplayed().performClick()
+        assertTrue(previewClicked)
+    }
 }

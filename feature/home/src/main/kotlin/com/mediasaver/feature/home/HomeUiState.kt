@@ -1,10 +1,20 @@
 package com.mediasaver.feature.home
 
 import com.mediasaver.core.common.UrlValidator
+import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.MediaInfo
 import com.mediasaver.core.model.PlatformId
 import com.mediasaver.core.model.SearchResultItem
 import com.mediasaver.core.model.StreamInfo
+
+/**
+ * One-shot request to start online streaming preview inside the shared in-app player.
+ */
+data class OnlinePlaybackRequest(
+    val task: DownloadTask,
+    val isVideo: Boolean,
+    val companionAudioUrl: String? = null
+)
 
 /**
  * Immutable UI state for the Home screen.
@@ -16,6 +26,8 @@ data class HomeUiState(
     val isSearching: Boolean = false,
     val searchResults: List<SearchResultItem> = emptyList(),
     val lastSearchQuery: String? = null,
+    val loadingPlaybackItemId: String? = null,
+    val pendingOnlinePlayback: OnlinePlaybackRequest? = null,
     val mediaInfo: MediaInfo? = null,
     val availableStreams: List<StreamInfo> = emptyList(),
     val selectedStream: StreamInfo? = null,

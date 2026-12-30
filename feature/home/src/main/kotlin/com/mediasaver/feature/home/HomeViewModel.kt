@@ -62,6 +62,7 @@ class HomeViewModel @Inject constructor(
 
     private var extraction: Job? = null
     private var searchJob: Job? = null
+    private var previewJob: Job? = null
     private var dismissedClipboardUrl: String? = null
 
     fun onUrlChange(newUrl: String) {
@@ -157,17 +158,186 @@ class HomeViewModel @Inject constructor(
 
     fun onSelectSearchResult(item: SearchResultItem) {
         searchJob?.cancel()
+        previewJob?.cancel()
         _uiState.update {
             it.copy(
                 urlInput = item.url,
                 detectedPlatform = item.platform,
                 isSearching = false,
+                loadingPlaybackItemId = null,
                 searchResults = emptyList(),
                 lastSearchQuery = null,
                 errorMessage = null
             )
         }
         processUrl(item.url)
+    }
+
+    fun playCurrentMediaPreview() {
+        val state = _uiState.value
+        val media = state.mediaInfo ?: return
+        val plan = selectPreviewStream(state.selectedStream, state.availableStreams)
+        if (plan == null) {
+            _uiState.update { it.copy(errorMessage = "Online preview is not available for this item.") }
+            return
+        }
+        val stream = plan.primary
+        val task = DownloadTask(
+            id = "preview_${media.id}_${stream.quality ?: stream.format ?: "stream"}",
+            url = media.sourceUrl,
+            platform = media.platform,
+            mediaId = media.id,
+            title = media.title,
+            thumbnailUrl = stream.thumbnailUrl ?: media.thumbnailUrl,
+            status = DownloadStatus.COMPLETED,
+            selectedQuality = stream.quality,
+            selectedFormat = stream.format,
+            filePath = stream.url,
+            mimeType = stream.mimeType,
+            durationSeconds = media.durationSeconds,
+            artist = media.author?.takeIf { it.isNotBlank() }
+        )
+        _uiState.update {
+            it.copy(
+                pendingOnlinePlayback = OnlinePlaybackRequest(task, plan.isVideo, plan.companionAudio?.url),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun playSearchResult(item: SearchResultItem) {
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch {
+            _uiState.update { it.copy(loadingPlaybackItemId = item.id, errorMessage = null) }
+            val result = resolveStreamsUseCase(item.id, item.url)
+            result.onSuccess { streams ->
+                val plan = selectPreviewStream(null, streams)
+                if (plan == null) {
+                    _uiState.update {
+                        it.copy(
+                            loadingPlaybackItemId = null,
+                            errorMessage = "Online preview is not available for this item."
+                        )
+                    }
+                    return@onSuccess
+                }
+                val stream = plan.primary
+                val task = DownloadTask(
+                    id = "preview_${item.id}_${stream.quality ?: stream.format ?: "stream"}",
+                    url = item.url,
+                    platform = item.platform,
+                    mediaId = item.id,
+                    title = item.title,
+                    thumbnailUrl = item.thumbnailUrl ?: stream.thumbnailUrl,
+                    status = DownloadStatus.COMPLETED,
+                    selectedQuality = stream.quality,
+                    selectedFormat = stream.format,
+                    filePath = stream.url,
+                    mimeType = stream.mimeType,
+                    durationSeconds = item.durationSeconds,
+                    artist = item.author?.takeIf { it.isNotBlank() }
+                )
+                _uiState.update {
+                    it.copy(
+                        loadingPlaybackItemId = null,
+                        pendingOnlinePlayback = OnlinePlaybackRequest(task, plan.isVideo, plan.companionAudio?.url),
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        loadingPlaybackItemId = null,
+                        errorMessage = error.localizedMessage ?: "Online preview is not available for this item."
+                    )
+                }
+            }
+        }
+    }
+
+    fun consumePendingOnlinePlayback() {
+        _uiState.update { it.copy(pendingOnlinePlayback = null) }
+    }
+
+    data class PreviewStreamPlan(
+        val primary: StreamInfo,
+        val companionAudio: StreamInfo? = null,
+        val isVideo: Boolean
+    )
+
+    companion object {
+        private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif")
+        private val AUDIO_EXTENSIONS = setOf("m4a", "mp3", "aac", "ogg")
+        private val RESOLUTION_REGEX = Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE)
+
+        internal fun selectPreviewStream(
+            selected: StreamInfo?,
+            available: List<StreamInfo>
+        ): PreviewStreamPlan? {
+            fun isHttps(s: StreamInfo) = s.url.startsWith("https://", ignoreCase = true)
+            fun isImage(s: StreamInfo): Boolean {
+                val mime = s.mimeType?.lowercase().orEmpty()
+                val fmt = s.format?.lowercase().orEmpty()
+                return mime.startsWith("image/") || fmt in IMAGE_EXTENSIONS
+            }
+            fun isAudio(s: StreamInfo): Boolean {
+                val mime = s.mimeType?.lowercase().orEmpty()
+                val fmt = s.format?.lowercase().orEmpty()
+                return s.isAudioOnly || mime.startsWith("audio/") || fmt in AUDIO_EXTENSIONS
+            }
+            fun isProgressiveVideo(s: StreamInfo): Boolean =
+                isHttps(s) && s.isProgressive && !isImage(s) && !isAudio(s)
+            fun isMp4(s: StreamInfo): Boolean =
+                s.format.equals("mp4", ignoreCase = true) || s.mimeType?.contains("mp4", ignoreCase = true) == true
+            fun heightScore(s: StreamInfo): Int =
+                RESOLUTION_REGEX.find(s.quality.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+
+            val bestHttpsAudio = available
+                .filter { isHttps(it) && isAudio(it) }
+                .maxByOrNull { it.bitrate ?: 0 }
+
+            fun pairAdaptiveVideo(video: StreamInfo): PreviewStreamPlan? {
+                if (!isHttps(video) || !video.isVideoOnly || isImage(video) || isAudio(video)) return null
+                val audio = video.companionAudio(available)?.takeIf(::isHttps) ?: bestHttpsAudio ?: return null
+                return PreviewStreamPlan(primary = video, companionAudio = audio, isVideo = true)
+            }
+
+            if (selected != null && isHttps(selected) && !isImage(selected)) {
+                if (isProgressiveVideo(selected)) return PreviewStreamPlan(selected, null, isVideo = true)
+                if (selected.isVideoOnly) {
+                    pairAdaptiveVideo(selected)?.let { return it }
+                }
+                if (isAudio(selected)) return PreviewStreamPlan(selected, null, isVideo = false)
+            }
+
+            val bestProgressive = available
+                .filter(::isProgressiveVideo)
+                .maxWithOrNull(
+                    compareBy<StreamInfo>(
+                        { isMp4(it) },
+                        { heightScore(it) in 1..720 },
+                        { if (heightScore(it) <= 720) heightScore(it) else -heightScore(it) },
+                        { it.bitrate ?: 0 }
+                    )
+                )
+            if (bestProgressive != null) return PreviewStreamPlan(bestProgressive, null, isVideo = true)
+
+            val bestAdaptivePlan = available
+                .mapNotNull(::pairAdaptiveVideo)
+                .maxWithOrNull(
+                    compareBy<PreviewStreamPlan>(
+                        { isMp4(it.primary) },
+                        { heightScore(it.primary) in 1..720 },
+                        { val h = heightScore(it.primary); if (h <= 720) h else -h },
+                        { it.primary.bitrate ?: 0 }
+                    )
+                )
+            if (bestAdaptivePlan != null) return bestAdaptivePlan
+
+            if (bestHttpsAudio != null) return PreviewStreamPlan(bestHttpsAudio, null, isVideo = false)
+
+            return null
+        }
     }
 
     fun onClipboardTextDetected(rawText: String?) {

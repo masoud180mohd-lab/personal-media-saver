@@ -234,6 +234,14 @@ fun MediaSaverApp(
                             }
                             launchSingleTop = true
                         }
+                    },
+                    onPlayInApp = playbackController?.let { controller ->
+                        { task, queue, isVideo, companionAudioUrl ->
+                            controller.play(task, queue, isVideo, companionAudioUrl)
+                            if (!isVideo) {
+                                showFullAudioPlayer = true
+                            }
+                        }
                     }
                 )
             }

@@ -167,4 +167,38 @@ class InAppPlayerUiTest {
         composeTestRule.onNodeWithText("2x").performClick()
         assertEquals(2.0f, selectedSpeed, 0.001f)
     }
+
+    @Test
+    fun `InAppVideoPlayerDialog toggles fullscreen and zoom fit-fill controls`() {
+        val state = PlaybackState(
+            currentItem = sampleTask.copy(id = "video_2", title = "Fullscreen Sample"),
+            queue = listOf(sampleTask),
+            isVideo = true,
+            isPlaying = false,
+            positionMs = 15_000L,
+            durationMs = 120_000L,
+            playbackSpeed = 1.0f
+        )
+
+        composeTestRule.setContent {
+            InAppVideoPlayerDialog(
+                state = state,
+                aspectRatio = 16f / 9f,
+                onAttachSurface = {},
+                onTogglePlayPause = {},
+                onSeekTo = {},
+                onRewind10 = {},
+                onForward10 = {},
+                onSelectSpeed = {},
+                onOpenExternal = {},
+                onClose = {}
+            )
+        }
+
+        composeTestRule.onNodeWithContentDescription("Fullscreen").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithContentDescription("Exit fullscreen").assertIsDisplayed()
+
+        composeTestRule.onNodeWithContentDescription("Fill screen").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithContentDescription("Fit screen").assertIsDisplayed()
+    }
 }

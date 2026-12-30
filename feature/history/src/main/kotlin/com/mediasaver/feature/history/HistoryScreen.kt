@@ -599,6 +599,14 @@ internal fun resolveMediaMimeType(context: Context, uri: Uri, task: DownloadTask
 fun openMediaExternally(context: Context, task: DownloadTask) {
     val path = task.filePath ?: return
     try {
+        if (path.startsWith("https://", ignoreCase = true)) {
+            val targetUrl = task.url.takeIf { it.startsWith("https://", ignoreCase = true) } ?: path
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, "Open media"))
+            return
+        }
         val uri = if (path.startsWith("content://")) {
             Uri.parse(path)
         } else {

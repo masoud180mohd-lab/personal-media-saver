@@ -28,6 +28,7 @@ okhttp = "4.12.0"
 # Media
 coil = "2.7.0"
 newpipeExtractor = "v0.26.3"
+media3 = "1.5.1"
 
 # Testing
 junit = "4.13.2"
@@ -93,6 +94,8 @@ okhttp-logging-interceptor = { group = "com.squareup.okhttp3", name = "logging-i
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 coil-video = { group = "io.coil-kt", name = "coil-video", version.ref = "coil" }
 newpipe-extractor = { group = "com.github.TeamNewPipe", name = "NewPipeExtractor", version.ref = "newpipeExtractor" }
+androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
+androidx-media3-datasource-okhttp = { group = "androidx.media3", name = "media3-datasource-okhttp", version.ref = "media3" }
 
 # Unit Testing
 junit = { group = "junit", name = "junit", version.ref = "junit" }

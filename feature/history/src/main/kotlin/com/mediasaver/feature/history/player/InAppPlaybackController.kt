@@ -11,18 +11,33 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
-import android.media.MediaPlayer
-import android.media.PlaybackParams
 import android.media.session.MediaSession
 import android.media.session.PlaybackState as AndroidPlaybackState
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.SurfaceHolder
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
+import androidx.media3.common.AudioAttributes as Media3AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.mediasaver.core.model.DownloadTask
+import com.mediasaver.core.model.PlatformId
 import com.mediasaver.core.model.PlaybackState
 import com.mediasaver.core.model.SUPPORTED_PLAYBACK_SPEEDS
 import com.mediasaver.core.ui.R as UiR
@@ -40,18 +55,22 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Single controller managing in-app audio/video playback, speed control, position resume,
- * audio focus, and MediaSession integration across UI and background playback service.
+ * Single controller managing in-app audio/video playback via Media3 ExoPlayer,
+ * supporting both offline files and live adaptive online streams (MergingMediaSource),
+ * speed control, position resume, audio focus, and MediaSession integration.
  */
+@OptIn(UnstableApi::class)
 @Singleton
 class InAppPlaybackController @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val positionStore: PlaybackPositionStore
+    private val positionStore: PlaybackPositionStore,
+    private val okHttpClient: OkHttpClient
 ) {
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private val _state = MutableStateFlow(PlaybackState(playbackSpeed = positionStore.getPlaybackSpeed()))
@@ -64,8 +83,11 @@ class InAppPlaybackController @Inject constructor(
     val coverArt: StateFlow<Bitmap?> = _coverArt.asStateFlow()
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private var mediaPlayer: MediaPlayer? = null
-    private var isPrepared = false
+    private var exoPlayer: ExoPlayer? = null
+    private var activeCompanionAudioUrl: String? = null
+    private var activeIsRemote: Boolean = false
+    private var hasAppliedInitialResume: Boolean = false
+    private var pendingResumePosMs: Long = 0L
     private var surfaceHolder: SurfaceHolder? = null
     private var progressJob: Job? = null
     private var coverArtJob: Job? = null
@@ -120,7 +142,12 @@ class InAppPlaybackController @Inject constructor(
         }
     }
 
-    fun play(task: DownloadTask, queue: List<DownloadTask> = listOf(task), isVideo: Boolean) {
+    fun play(
+        task: DownloadTask,
+        queue: List<DownloadTask> = listOf(task),
+        isVideo: Boolean,
+        companionAudioUrl: String? = null
+    ) {
         val path = task.filePath?.takeIf { it.isNotBlank() }
         if (path == null) {
             _state.update {
@@ -136,7 +163,13 @@ class InAppPlaybackController @Inject constructor(
         }
 
         val current = _state.value
-        if (current.currentItem?.id == task.id && current.isVideo == isVideo && isPrepared && mediaPlayer != null) {
+        val existing = exoPlayer
+        if (current.currentItem?.id == task.id &&
+            current.isVideo == isVideo &&
+            activeCompanionAudioUrl == companionAudioUrl &&
+            existing != null &&
+            current.errorMessage == null
+        ) {
             if (!current.isPlaying) resume()
             return
         }
@@ -144,9 +177,15 @@ class InAppPlaybackController @Inject constructor(
         saveCurrentPositionNow()
         releasePlayer()
 
+        val isRemoteStream = path.startsWith("https://", ignoreCase = true)
         val effectiveQueue = if (queue.any { it.id == task.id }) queue else listOf(task) + queue
-        val resumePos = positionStore.getPositionMs(task.id)
+        val resumePos = if (isRemoteStream) 0L else positionStore.getPositionMs(task.id)
         val speed = positionStore.getPlaybackSpeed()
+
+        activeCompanionAudioUrl = companionAudioUrl
+        activeIsRemote = isRemoteStream
+        hasAppliedInitialResume = false
+        pendingResumePosMs = resumePos.coerceAtLeast(0L)
 
         _state.value = PlaybackState(
             currentItem = task,
@@ -173,76 +212,110 @@ class InAppPlaybackController @Inject constructor(
         }
 
         try {
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(if (isVideo) AudioAttributes.CONTENT_TYPE_MOVIE else AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                if (path.startsWith("content://") || path.startsWith("file://")) {
-                    setDataSource(context, Uri.parse(path))
-                } else {
-                    val file = File(path)
-                    require(file.exists()) { "Media file does not exist" }
-                    setDataSource(file.path)
+            val media3AudioAttrs = Media3AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(if (isVideo) C.AUDIO_CONTENT_TYPE_MOVIE else C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build()
+
+            val player = ExoPlayer.Builder(context)
+                .setAudioAttributes(media3AudioAttrs, /* handleAudioFocus = */ false)
+                .build()
+
+            player.addListener(object : Player.Listener {
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (exoPlayer !== player) return
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        _videoAspectRatio.value =
+                            (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+                    }
                 }
 
-                if (isVideo) {
-                    surfaceHolder?.let { runCatching { setDisplay(it) } }
-                    setOnVideoSizeChangedListener { _, width, height ->
-                        if (width > 0 && height > 0) {
-                            _videoAspectRatio.value = width.toFloat() / height.toFloat()
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (exoPlayer !== player) return
+                    when (playbackState) {
+                        Player.STATE_BUFFERING -> {
+                            _state.update { it.copy(isBuffering = true) }
+                            updateMediaSessionState()
                         }
+
+                        Player.STATE_READY -> {
+                            val rawDuration = player.duration
+                            val duration = if (rawDuration != C.TIME_UNSET && rawDuration > 0L) {
+                                rawDuration
+                            } else {
+                                _state.value.durationMs
+                            }
+                            var pos = player.currentPosition.coerceAtLeast(0L)
+                            if (!hasAppliedInitialResume) {
+                                hasAppliedInitialResume = true
+                                if (!activeIsRemote && pendingResumePosMs > 0L) {
+                                    val clampedResume = if (duration > 0L && pendingResumePosMs >= duration - 2_000L) {
+                                        0L
+                                    } else {
+                                        pendingResumePosMs
+                                    }
+                                    if (clampedResume > 0L) {
+                                        player.seekTo(clampedResume)
+                                        pos = clampedResume
+                                    }
+                                }
+                            }
+                            _state.update {
+                                it.copy(
+                                    isBuffering = false,
+                                    durationMs = duration,
+                                    positionMs = pos,
+                                    errorMessage = null
+                                )
+                            }
+                            updateMediaSessionMetadata(_state.value.currentItem, _coverArt.value)
+                            updateMediaSessionState()
+                        }
+
+                        Player.STATE_ENDED -> {
+                            val finished = _state.value
+                            if (!activeIsRemote) {
+                                finished.currentItem?.let { positionStore.clearPosition(it.id) }
+                            }
+                            stopProgressTicker()
+
+                            if (!finished.isVideo && finished.hasNext) {
+                                playNext()
+                            } else {
+                                _state.update {
+                                    it.copy(
+                                        isPlaying = false,
+                                        isBuffering = false,
+                                        positionMs = it.durationMs.coerceAtLeast(0L)
+                                    )
+                                }
+                                updateMediaSessionState()
+                            }
+                        }
+
+                        Player.STATE_IDLE -> Unit
                     }
                 }
 
-                setOnPreparedListener { prepared ->
-                    if (mediaPlayer !== prepared) return@setOnPreparedListener
-                    isPrepared = true
-                    val duration = prepared.duration.coerceAtLeast(0).toLong()
-                    val clampedResume = if (duration > 0L && resumePos >= duration - 2_000L) {
-                        0L
-                    } else {
-                        resumePos.coerceAtLeast(0L)
-                    }
-                    if (clampedResume > 0L) {
-                        runCatching { prepared.seekTo(clampedResume.toInt()) }
-                    }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (exoPlayer !== player) return
                     _state.update {
                         it.copy(
-                            isBuffering = false,
-                            durationMs = duration,
-                            positionMs = clampedResume,
-                            errorMessage = null
+                            isPlaying = isPlaying,
+                            isBuffering = if (isPlaying) false else it.isBuffering
                         )
                     }
-                    updateMediaSessionMetadata(_state.value.currentItem, _coverArt.value)
-                    startPreparedPlayer(prepared, _state.value.playbackSpeed)
-                }
-
-                setOnCompletionListener { completed ->
-                    if (mediaPlayer !== completed) return@setOnCompletionListener
-                    val finished = _state.value
-                    finished.currentItem?.let { positionStore.clearPosition(it.id) }
-                    stopProgressTicker()
-
-                    if (!finished.isVideo && finished.hasNext) {
-                        playNext()
+                    if (isPlaying) {
+                        startProgressTicker()
                     } else {
-                        _state.update {
-                            it.copy(
-                                isPlaying = false,
-                                positionMs = it.durationMs.coerceAtLeast(0L)
-                            )
-                        }
-                        updateMediaSessionState()
+                        stopProgressTicker()
                     }
+                    updateMediaSessionState()
                 }
 
-                setOnErrorListener { failed, _, _ ->
-                    if (mediaPlayer !== failed) return@setOnErrorListener true
-                    isPrepared = false
+                override fun onPlayerError(error: PlaybackException) {
+                    if (exoPlayer !== player) return
+                    Log.w(TAG, "Playback error: ${error.errorCodeName}", error)
                     stopProgressTicker()
                     _state.update {
                         it.copy(
@@ -252,12 +325,54 @@ class InAppPlaybackController @Inject constructor(
                         )
                     }
                     updateMediaSessionState()
-                    true
+                }
+            })
+
+            val mediaSource = if (!isRemoteStream) {
+                val uri = when {
+                    path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
+                    else -> {
+                        val file = File(path)
+                        require(file.exists()) { "Media file does not exist" }
+                        Uri.fromFile(file)
+                    }
+                }
+                ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context))
+                    .createMediaSource(MediaItem.fromUri(uri))
+            } else {
+                val okHttpFactory = OkHttpDataSource.Factory(okHttpClient)
+                    .setDefaultRequestProperties(buildOnlineStreamHeaders(task.platform))
+                val remoteFactory = DataSource.Factory {
+                    ChunkedRangeDataSource(okHttpFactory.createDataSource())
+                }
+                val primarySource = ProgressiveMediaSource.Factory(remoteFactory)
+                    .createMediaSource(MediaItem.fromUri(Uri.parse(path)))
+                if (isVideo && companionAudioUrl?.startsWith("https://", ignoreCase = true) == true) {
+                    val audioSource = ProgressiveMediaSource.Factory(remoteFactory)
+                        .createMediaSource(MediaItem.fromUri(Uri.parse(companionAudioUrl)))
+                    MergingMediaSource(/* adjustPeriodTimeOffsets = */ true, primarySource, audioSource)
+                } else {
+                    primarySource
                 }
             }
-            mediaPlayer = mp
-            mp.prepareAsync()
-        } catch (_: Exception) {
+
+            if (isVideo) {
+                surfaceHolder?.let { player.setVideoSurfaceHolder(it) }
+            }
+
+            player.playbackParameters = PlaybackParameters(speed.coerceIn(0.5f, 2.5f))
+            player.setMediaSource(mediaSource)
+
+            val focusGranted = requestAudioFocus()
+            if (focusGranted) {
+                registerNoisyReceiver()
+            }
+            exoPlayer = player
+            player.playWhenReady = focusGranted
+            player.prepare()
+            updateMediaSessionState()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to initialize ExoPlayer", e)
             releasePlayer()
             _state.update {
                 it.copy(
@@ -266,6 +381,7 @@ class InAppPlaybackController @Inject constructor(
                     errorMessage = context.getString(UiR.string.player_playback_error)
                 )
             }
+            updateMediaSessionState()
         }
     }
 
@@ -274,12 +390,7 @@ class InAppPlaybackController @Inject constructor(
     }
 
     fun pause() {
-        val mp = mediaPlayer
-        if (mp != null && isPrepared) {
-            runCatching {
-                if (mp.isPlaying) mp.pause()
-            }
-        }
+        exoPlayer?.playWhenReady = false
         stopProgressTicker()
         saveCurrentPositionNow()
         _state.update { it.copy(isPlaying = false) }
@@ -289,41 +400,46 @@ class InAppPlaybackController @Inject constructor(
     fun resume() {
         val current = _state.value
         val item = current.currentItem ?: return
-        val mp = mediaPlayer
-        if (mp != null && isPrepared) {
-            startPreparedPlayer(mp, current.playbackSpeed)
+        val player = exoPlayer
+        if (player != null && player.playbackState != Player.STATE_IDLE && current.errorMessage == null) {
+            if (!requestAudioFocus()) {
+                _state.update { it.copy(isPlaying = false) }
+                updateMediaSessionState()
+                return
+            }
+            registerNoisyReceiver()
+            if (player.playbackState == Player.STATE_ENDED) {
+                player.seekTo(0L)
+            }
+            player.playWhenReady = true
+            updateMediaSessionState()
         } else {
-            play(item, current.queue, current.isVideo)
+            play(item, current.queue, current.isVideo, activeCompanionAudioUrl)
         }
     }
 
     fun seekTo(positionMs: Long) {
-        val mp = mediaPlayer ?: return
-        if (!isPrepared) return
+        val player = exoPlayer ?: return
+        if (player.playbackState == Player.STATE_IDLE) return
         val duration = _state.value.durationMs.coerceAtLeast(0L)
         val clamped = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
-        runCatching { mp.seekTo(clamped.toInt()) }
+        player.seekTo(clamped)
         _state.update { it.copy(positionMs = clamped) }
-        _state.value.currentItem?.let { positionStore.savePositionMs(it.id, clamped, duration) }
+        if (!activeIsRemote) {
+            _state.value.currentItem?.let { positionStore.savePositionMs(it.id, clamped, duration) }
+        }
         updateMediaSessionState()
     }
 
     fun seekBy(deltaMs: Long) {
-        val currentPos = currentPlayerPositionMs()
-        seekTo(currentPos + deltaMs)
+        seekTo(currentPlayerPositionMs() + deltaMs)
     }
 
     fun setSpeed(speed: Float) {
         val normalized = SUPPORTED_PLAYBACK_SPEEDS.minByOrNull { kotlin.math.abs(it - speed) } ?: 1.0f
         positionStore.savePlaybackSpeed(normalized)
         _state.update { it.copy(playbackSpeed = normalized) }
-
-        val mp = mediaPlayer
-        if (mp != null && isPrepared && _state.value.isPlaying) {
-            runCatching {
-                mp.playbackParams = PlaybackParams().setSpeed(normalized)
-            }
-        }
+        exoPlayer?.playbackParameters = PlaybackParameters(normalized)
         updateMediaSessionState()
     }
 
@@ -353,9 +469,9 @@ class InAppPlaybackController @Inject constructor(
 
     fun attachVideoSurface(holder: SurfaceHolder?) {
         surfaceHolder = holder
-        val mp = mediaPlayer ?: return
+        val player = exoPlayer ?: return
         if (_state.value.isVideo) {
-            runCatching { mp.setDisplay(holder) }
+            player.setVideoSurfaceHolder(holder)
         }
     }
 
@@ -366,38 +482,20 @@ class InAppPlaybackController @Inject constructor(
         releasePlayer()
         abandonAudioFocus()
         unregisterNoisyReceiver()
+        activeCompanionAudioUrl = null
+        activeIsRemote = false
+        hasAppliedInitialResume = false
+        pendingResumePosMs = 0L
         _state.value = PlaybackState(playbackSpeed = positionStore.getPlaybackSpeed())
         mediaSession.setMetadata(null)
         updateMediaSessionState()
         runCatching { context.stopService(AudioPlaybackService.stopIntent(context)) }
     }
 
-    private fun startPreparedPlayer(mp: MediaPlayer, speed: Float) {
-        if (!requestAudioFocus()) {
-            _state.update { it.copy(isPlaying = false) }
-            updateMediaSessionState()
-            return
-        }
-        registerNoisyReceiver()
-
-        val targetSpeed = speed.coerceIn(0.5f, 2.5f)
-        runCatching {
-            if (!mp.isPlaying) mp.start()
-            mp.playbackParams = PlaybackParams().setSpeed(targetSpeed)
-            if (!mp.isPlaying) mp.start()
-        }.onFailure {
-            runCatching { if (!mp.isPlaying) mp.start() }
-        }
-
-        _state.update { it.copy(isPlaying = true, isBuffering = false, errorMessage = null) }
-        startProgressTicker()
-        updateMediaSessionState()
-    }
-
     private fun currentPlayerPositionMs(): Long {
-        val mp = mediaPlayer
-        return if (mp != null && isPrepared) {
-            runCatching { mp.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(_state.value.positionMs)
+        val player = exoPlayer
+        return if (player != null && player.playbackState != Player.STATE_IDLE) {
+            player.currentPosition.coerceAtLeast(0L)
         } else {
             _state.value.positionMs
         }
@@ -407,24 +505,22 @@ class InAppPlaybackController @Inject constructor(
         progressJob?.cancel()
         progressJob = scope.launch {
             while (isActive) {
-                val mp = mediaPlayer
-                if (mp != null && isPrepared) {
-                    val pos = runCatching { mp.currentPosition.toLong().coerceAtLeast(0L) }.getOrNull()
-                    val dur = runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrNull()
-                    if (pos != null) {
-                        _state.update {
-                            it.copy(
-                                positionMs = pos,
-                                durationMs = dur ?: it.durationMs,
-                                isPlaying = runCatching { mp.isPlaying }.getOrDefault(it.isPlaying)
-                            )
-                        }
-                        val now = System.currentTimeMillis()
-                        if (now - lastPersistedAtMs >= POSITION_SAVE_INTERVAL_MS) {
-                            lastPersistedAtMs = now
-                            _state.value.currentItem?.let { item ->
-                                positionStore.savePositionMs(item.id, pos, _state.value.durationMs)
-                            }
+                val player = exoPlayer
+                if (player != null && player.playbackState != Player.STATE_IDLE) {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                    _state.update {
+                        it.copy(
+                            positionMs = pos,
+                            durationMs = dur ?: it.durationMs,
+                            isPlaying = player.isPlaying
+                        )
+                    }
+                    val now = System.currentTimeMillis()
+                    if (!activeIsRemote && now - lastPersistedAtMs >= POSITION_SAVE_INTERVAL_MS) {
+                        lastPersistedAtMs = now
+                        _state.value.currentItem?.let { item ->
+                            positionStore.savePositionMs(item.id, pos, _state.value.durationMs)
                         }
                     }
                 }
@@ -441,20 +537,20 @@ class InAppPlaybackController @Inject constructor(
     private fun saveCurrentPositionNow() {
         val current = _state.value
         val item = current.currentItem ?: return
-        if (!isPrepared) return
+        val player = exoPlayer ?: return
+        if (activeIsRemote || player.playbackState == Player.STATE_IDLE) return
         val pos = currentPlayerPositionMs()
         positionStore.savePositionMs(item.id, pos, current.durationMs)
     }
 
     private fun releasePlayer() {
         stopProgressTicker()
-        isPrepared = false
-        val mp = mediaPlayer
-        mediaPlayer = null
-        if (mp != null) {
-            runCatching { mp.setDisplay(null) }
-            runCatching { mp.reset() }
-            runCatching { mp.release() }
+        val player = exoPlayer
+        exoPlayer = null
+        if (player != null) {
+            runCatching { player.setVideoSurfaceHolder(null) }
+            runCatching { player.stop() }
+            runCatching { player.release() }
         }
     }
 
@@ -522,7 +618,8 @@ class InAppPlaybackController @Inject constructor(
         updateMediaSessionMetadata(task, null)
         coverArtJob = scope.launch {
             val bitmap = withContext(Dispatchers.IO) {
-                val embedded = extractEmbeddedAudioCoverBytesSync(context, task.filePath)
+                val isRemote = task.filePath?.startsWith("https://", ignoreCase = true) == true
+                val embedded = if (isRemote) null else extractEmbeddedAudioCoverBytesSync(context, task.filePath)
                 embedded?.let(::decodeBoundedBitmap) ?: task.thumbnailUrl
                     ?.takeIf { it.isNotBlank() }
                     ?.let { url ->
@@ -581,7 +678,32 @@ class InAppPlaybackController @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "InAppPlayback"
         private const val POSITION_SAVE_INTERVAL_MS = 5_000L
         private const val MAX_COVER_ART_PX = 512
+
+        internal fun buildOnlineStreamHeaders(platform: PlatformId): Map<String, String> {
+            val origin = when (platform) {
+                PlatformId.YOUTUBE -> "https://www.youtube.com"
+                PlatformId.TIKTOK -> "https://www.tiktok.com"
+                PlatformId.INSTAGRAM -> "https://www.instagram.com"
+                PlatformId.FACEBOOK -> "https://www.facebook.com"
+                PlatformId.TWITTER -> "https://x.com"
+                PlatformId.PINTEREST -> "https://www.pinterest.com"
+                PlatformId.REDDIT -> "https://www.reddit.com"
+                else -> null
+            }
+            return buildMap {
+                put(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                )
+                put("Accept", "*/*")
+                if (origin != null) {
+                    put("Origin", origin)
+                    put("Referer", "$origin/")
+                }
+            }
+        }
     }
 }

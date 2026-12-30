@@ -84,11 +84,14 @@ class YouTubeMediaSearcher @Inject constructor(
             if (!seenIds.add(videoId)) continue
 
             val canonicalUrl = YouTubeUrlParser.buildCanonicalWatchUrl(videoId)
-            val thumbnailUrl = item.thumbnails
-                ?.maxByOrNull { it.width }
-                ?.url
-                ?.takeIf { it.startsWith("https://", ignoreCase = true) }
-                ?: "https://img.youtube.com/vi/$videoId/hqdefault.jpg"
+            val thumbnailUrl = "https://i.ytimg.com/vi/$videoId/mqdefault.jpg"
+                .ifBlank {
+                    item.thumbnails
+                        ?.maxByOrNull { it.width }
+                        ?.url
+                        ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                        ?: "https://img.youtube.com/vi/$videoId/hqdefault.jpg"
+                }
             val title = item.name?.trim()?.takeIf { it.isNotEmpty() } ?: "YouTube Video ($videoId)"
             val author = item.uploaderName?.trim()?.takeIf { it.isNotEmpty() }
 

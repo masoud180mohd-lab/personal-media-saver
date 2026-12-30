@@ -497,4 +497,135 @@ class HomeViewModelTest {
         assertNull(searchedQuery)
         assertEquals("https://www.youtube.com/watch?v=direct12345", extractedUrl)
     }
+
+    @Test
+    fun `selectPreviewStream pairs adaptive video with companion audio, supports audio, and rejects images or http`() {
+        val dash360 = StreamInfo("https://cdn.example/360.mp4", quality = "360p", format = "mp4", mimeType = "video/mp4", isVideoOnly = true)
+        val dash720 = StreamInfo("https://cdn.example/720.mp4", quality = "720p", format = "mp4", mimeType = "video/mp4", isVideoOnly = true)
+        val dash1080 = StreamInfo("https://cdn.example/1080.mp4", quality = "1080p", format = "mp4", mimeType = "video/mp4", isVideoOnly = true)
+        val prog360 = StreamInfo("https://cdn.example/prog360.mp4", quality = "360p", format = "mp4", mimeType = "video/mp4")
+        val prog720 = StreamInfo("https://cdn.example/prog720.mp4", quality = "720p", format = "mp4", mimeType = "video/mp4")
+        val audio128 = StreamInfo("https://cdn.example/audio.m4a", quality = "Audio", format = "m4a", mimeType = "audio/mp4", isAudioOnly = true, bitrate = 128_000)
+        val httpVideo = StreamInfo("http://cdn.example/insecure.mp4", quality = "720p", format = "mp4", mimeType = "video/mp4")
+        val imageSlide = StreamInfo("https://cdn.example/photo.jpg", quality = "Original", format = "jpg", mimeType = "image/jpeg")
+
+        // Selected adaptive 1080p video pairs directly with compatible audio
+        assertEquals(
+            HomeViewModel.PreviewStreamPlan(dash1080, audio128, isVideo = true),
+            HomeViewModel.selectPreviewStream(dash1080, listOf(dash1080, prog360, prog720, audio128))
+        )
+        // With no selection and only adaptive streams, prefers <= 720p MP4 paired with audio
+        assertEquals(
+            HomeViewModel.PreviewStreamPlan(dash720, audio128, isVideo = true),
+            HomeViewModel.selectPreviewStream(null, listOf(dash360, dash720, dash1080, audio128))
+        )
+        // Adaptive video without any audio falls back to null when nothing else is playable
+        assertNull(HomeViewModel.selectPreviewStream(dash1080, listOf(dash1080)))
+        // Selected audio stays audio-only
+        assertEquals(
+            HomeViewModel.PreviewStreamPlan(audio128, null, isVideo = false),
+            HomeViewModel.selectPreviewStream(audio128, listOf(prog720, audio128))
+        )
+        assertNull(HomeViewModel.selectPreviewStream(imageSlide, listOf(imageSlide)))
+        assertNull(HomeViewModel.selectPreviewStream(httpVideo, listOf(httpVideo)))
+    }
+
+    @Test
+    fun `playSearchResult emits adaptive video plan with companionAudioUrl when progressive streams are absent`() {
+        val dash360 = StreamInfo("https://cdn.example/dash360.mp4", quality = "360p", format = "mp4", mimeType = "video/mp4", codec = "avc1.4d401e", isVideoOnly = true)
+        val dash1080 = StreamInfo("https://cdn.example/dash1080.mp4", quality = "1080p", format = "mp4", mimeType = "video/mp4", codec = "avc1.640028", isVideoOnly = true)
+        val audio128 = StreamInfo("https://cdn.example/audio128.m4a", quality = "128 kbps", format = "m4a", mimeType = "audio/mp4", codec = "mp4a.40.2", isAudioOnly = true, bitrate = 128_000)
+        val sampleResult = SearchResultItem(
+            id = "jNQXAC9IVRw",
+            platform = PlatformId.YOUTUBE,
+            title = "Me at the zoo",
+            author = "jawed",
+            thumbnailUrl = "https://i.ytimg.com/vi/jNQXAC9IVRw/mqdefault.jpg",
+            durationSeconds = 19,
+            url = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        )
+        val adapter = object : PlatformAdapter {
+            override val platformId = PlatformId.YOUTUBE
+            override val platformName = "YouTube"
+            override fun canHandle(url: String) = true
+            override suspend fun extractMediaInfo(url: String) = Result.success(
+                MediaInfo("jNQXAC9IVRw", PlatformId.YOUTUBE, "Me at the zoo", durationSeconds = 19, sourceUrl = url)
+            )
+            override suspend fun resolveStreams(mediaId: String) = Result.success(listOf(dash360, dash1080, audio128))
+            override suspend fun healthCheck() = AdapterStatus.OPERATIONAL
+        }
+        val resolver = PlatformResolver(listOf(adapter))
+        val vm = HomeViewModel(
+            processUrlUseCase = ProcessUrlUseCase(resolver),
+            resolveStreamsUseCase = ResolveStreamsUseCase(resolver),
+            enqueueDownloadUseCase = EnqueueDownloadUseCase(downloads),
+            getSettingsUseCase = GetSettingsUseCase(settings)
+        )
+
+        vm.playSearchResult(sampleResult)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val req = vm.uiState.value.pendingOnlinePlayback
+        assertNotNull(req)
+        assertTrue(req!!.isVideo)
+        assertEquals(dash360.url, req.task.filePath)
+        assertEquals(audio128.url, req.companionAudioUrl)
+    }
+
+    @Test
+    fun `playCurrentMediaPreview and playSearchResult emit online playback request without clearing results`() {
+        val progStream = StreamInfo("https://cdn.example/prog360.mp4", quality = "360p", format = "mp4", mimeType = "video/mp4")
+        val sampleResult = SearchResultItem(
+            id = "jNQXAC9IVRw",
+            platform = PlatformId.YOUTUBE,
+            title = "Me at the zoo",
+            author = "jawed",
+            thumbnailUrl = "https://i.ytimg.com/vi/jNQXAC9IVRw/mqdefault.jpg",
+            durationSeconds = 19,
+            url = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        )
+        val adapter = object : PlatformAdapter {
+            override val platformId = PlatformId.YOUTUBE
+            override val platformName = "YouTube"
+            override fun canHandle(url: String) = true
+            override suspend fun extractMediaInfo(url: String) = Result.success(
+                MediaInfo("jNQXAC9IVRw", PlatformId.YOUTUBE, "Me at the zoo", durationSeconds = 19, sourceUrl = url)
+            )
+            override suspend fun resolveStreams(mediaId: String) = Result.success(listOf(progStream))
+            override suspend fun healthCheck() = AdapterStatus.OPERATIONAL
+        }
+        val searcher = object : com.mediasaver.core.domain.search.MediaSearcher {
+            override suspend fun search(query: String, limit: Int) = Result.success(listOf(sampleResult))
+        }
+        val resolver = PlatformResolver(listOf(adapter))
+        val vm = HomeViewModel(
+            processUrlUseCase = ProcessUrlUseCase(resolver),
+            resolveStreamsUseCase = ResolveStreamsUseCase(resolver),
+            enqueueDownloadUseCase = EnqueueDownloadUseCase(downloads),
+            getSettingsUseCase = GetSettingsUseCase(settings),
+            searchMediaUseCase = SearchMediaUseCase(searcher)
+        )
+
+        vm.searchMedia("zoo")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(sampleResult), vm.uiState.value.searchResults)
+
+        vm.playSearchResult(sampleResult)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val req = vm.uiState.value.pendingOnlinePlayback
+        assertNotNull(req)
+        assertTrue(req!!.isVideo)
+        assertEquals(progStream.url, req.task.filePath)
+        assertEquals(listOf(sampleResult), vm.uiState.value.searchResults)
+        assertNull(vm.uiState.value.loadingPlaybackItemId)
+
+        vm.consumePendingOnlinePlayback()
+        assertNull(vm.uiState.value.pendingOnlinePlayback)
+
+        vm.processUrl(sampleResult.url)
+        shadowOf(Looper.getMainLooper()).idle()
+        vm.playCurrentMediaPreview()
+        assertEquals(progStream.url, vm.uiState.value.pendingOnlinePlayback?.task?.filePath)
+    }
 }

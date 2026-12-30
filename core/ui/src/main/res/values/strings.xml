@@ -25,6 +25,9 @@
     <string name="home_search_results_title">Search Results</string>
     <string name="home_search_results_count">%1$d found</string>
     <string name="home_search_no_results">No matching videos or songs found.</string>
+    <string name="home_play_preview">Watch Preview</string>
+    <string name="home_listen_preview">Listen Preview</string>
+    <string name="home_preview_unavailable">Online preview is not available for this item.</string>
     <string name="home_clear">Clear</string>
     <string name="home_link">Link</string>
     <string name="home_download">Download</string>
@@ -229,6 +232,13 @@
     <string name="player_notification_channel_name">Media Playback</string>
     <string name="player_notification_channel_desc">Background audio player controls</string>
     <string name="player_video_title_fallback">Saved Media</string>
+    <string name="player_fullscreen">Fullscreen</string>
+    <string name="player_exit_fullscreen">Exit fullscreen</string>
+    <string name="player_zoom_fill">Fill screen</string>
+    <string name="player_zoom_fit">Fit screen</string>
+    <string name="player_badge_stream">STREAM</string>
+    <string name="player_badge_offline">OFFLINE</string>
+    <string name="home_search_save_action">Save</string>
 
     <string name="clipboard_detected_title">%1$s link copied</string>
     <string name="clipboard_paste_fetch">Paste &amp; Fetch</string>

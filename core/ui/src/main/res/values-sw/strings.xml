@@ -25,6 +25,9 @@
     <string name="home_search_results_title">Matokeo ya Utafutaji</string>
     <string name="home_search_results_count">%1$d yamepatikana</string>
     <string name="home_search_no_results">Hakuna video wala nyimbo zinazolingana.</string>
+    <string name="home_play_preview">Tazama kwanza</string>
+    <string name="home_listen_preview">Sikiliza kwanza</string>
+    <string name="home_preview_unavailable">Hakiki ya moja kwa moja haipatikani kwa kipengee hiki.</string>
     <string name="home_clear">Futa</string>
     <string name="home_link">Kiungo</string>
     <string name="home_download">Pakua</string>
@@ -229,6 +232,13 @@
     <string name="player_notification_channel_name">Uchezaji wa Media</string>
     <string name="player_notification_channel_desc">Vidhibiti vya kicheza sauti nyuma ya mfumo</string>
     <string name="player_video_title_fallback">Media Iliyohifadhiwa</string>
+    <string name="player_fullscreen">Skrini kamili</string>
+    <string name="player_exit_fullscreen">Ondoka skrini kamili</string>
+    <string name="player_zoom_fill">Jaza skrini</string>
+    <string name="player_zoom_fit">Toshea skrini</string>
+    <string name="player_badge_stream">MTANDAONI</string>
+    <string name="player_badge_offline">HIFADHI</string>
+    <string name="home_search_save_action">Pakua</string>
 
     <string name="clipboard_detected_title">Kiungo cha %1$s kimenakiliwa</string>
     <string name="clipboard_paste_fetch">Bandika na Leta</string>

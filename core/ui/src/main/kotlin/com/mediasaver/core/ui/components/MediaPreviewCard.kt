@@ -1,6 +1,7 @@
 package com.mediasaver.core.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -71,6 +72,7 @@ fun MediaPreviewCard(
     mediaInfo: MediaInfo,
     availableStreams: List<StreamInfo> = emptyList(),
     onActiveSlideChanged: (StreamInfo) -> Unit = {},
+    onPlayPreview: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isCarousel = availableStreams.isCarousel()
@@ -151,6 +153,13 @@ fun MediaPreviewCard(
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .size(48.dp)
+                                    .then(
+                                        if (onPlayPreview != null) {
+                                            Modifier.clickable(onClick = onPlayPreview)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -209,20 +218,32 @@ fun MediaPreviewCard(
                     )
 
                     // Center Play overlay icon
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.55f),
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(48.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Play",
-                                tint = Color.White,
-                                modifier = Modifier.size(28.dp)
-                            )
+                    val showPlayOverlay = onPlayPreview != null || availableStreams.any {
+                        it.isVideoOnly || it.isAudioOnly || it.mimeType?.startsWith("video/") == true || it.mimeType?.startsWith("audio/") == true || it.format?.lowercase() in setOf("mp4", "webm", "m4a", "mp3", "aac", "ogg")
+                    } || availableStreams.isEmpty()
+                    if (showPlayOverlay) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = if (onPlayPreview != null) 0.7f else 0.55f),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(52.dp)
+                                .then(
+                                    if (onPlayPreview != null) {
+                                        Modifier.clickable(onClick = onPlayPreview)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
                         }
                     }
                 }
