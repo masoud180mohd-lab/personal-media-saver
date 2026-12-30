@@ -338,4 +338,57 @@ class InAppPlayerUiTest {
         assertTrue(subtitleChanged)
         assertEquals(arabicSub, selectedSubtitle)
     }
+
+    @Test
+    fun `InAppVideoPlayerDialog exposes local subtitle loader and save subtitles actions for offline video`() {
+        val localSub = SubtitleTrack(
+            languageCode = "local",
+            languageName = "Swahili",
+            url = "content://subs/sw.srt",
+            format = "srt"
+        )
+        var loadCalled = false
+        var exportCalled = false
+
+        val state = PlaybackState(
+            currentItem = sampleTask.copy(
+                id = "offline_v1",
+                title = "Offline Lecture",
+                filePath = "content://media/external_primary/video/media/99"
+            ),
+            queue = listOf(sampleTask),
+            isVideo = true,
+            isPlaying = false,
+            positionMs = 5_000L,
+            durationMs = 120_000L,
+            availableSubtitles = listOf(localSub),
+            activeSubtitleTrack = localSub
+        )
+
+        composeTestRule.setContent {
+            InAppVideoPlayerDialog(
+                state = state,
+                aspectRatio = 16f / 9f,
+                onAttachSurface = {},
+                onTogglePlayPause = {},
+                onSeekTo = {},
+                onRewind10 = {},
+                onForward10 = {},
+                onSelectSpeed = {},
+                onOpenExternal = {},
+                onClose = {},
+                onSelectSubtitle = {},
+                onLoadLocalSubtitle = { loadCalled = true },
+                onExportActiveSubtitle = { exportCalled = true }
+            )
+        }
+
+        composeTestRule.onNodeWithText("CC").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("Load subtitle file (.srt / .vtt)").assertIsDisplayed().performClick()
+        assertTrue(loadCalled)
+
+        composeTestRule.onNodeWithText("CC").performClick()
+        composeTestRule.onNodeWithText("Save subtitles").assertIsDisplayed().performClick()
+        assertTrue(exportCalled)
+    }
 }

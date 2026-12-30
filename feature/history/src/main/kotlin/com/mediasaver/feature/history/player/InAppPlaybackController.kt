@@ -105,6 +105,8 @@ class InAppPlaybackController @Inject constructor(
     private var subtitleFetchJob: Job? = null
     @Volatile
     private var activeSubtitleCues: List<SubtitleCue> = emptyList()
+    @Volatile
+    private var activeSubtitleRawText: String? = null
     private var lastPersistedAtMs = 0L
     private var hasAudioFocus = false
     private var noisyReceiverRegistered = false
@@ -202,6 +204,7 @@ class InAppPlaybackController @Inject constructor(
         subtitleFetchJob?.cancel()
         subtitleFetchJob = null
         activeSubtitleCues = emptyList()
+        activeSubtitleRawText = null
 
         val isRemoteStream = isHttpsUrl(path)
         val effectiveQueue = if (queue.any { it.id == task.id }) queue else listOf(task) + queue
@@ -527,28 +530,34 @@ class InAppPlaybackController @Inject constructor(
         subtitleFetchJob?.cancel()
         subtitleFetchJob = null
         activeSubtitleCues = emptyList()
-        if (track == null || !isHttpsUrl(track.url)) {
+        activeSubtitleRawText = null
+        if (track == null || (!isHttpsUrl(track.url) && !track.url.startsWith("content://"))) {
             _state.update { it.copy(activeSubtitleTrack = null, activeSubtitleText = null) }
             return
         }
         _state.update { it.copy(activeSubtitleTrack = track, activeSubtitleText = null) }
         subtitleFetchJob = scope.launch {
-            val fetchResult: Result<List<SubtitleCue>> = withContext(Dispatchers.IO) {
+            val fetchResult: Result<Pair<String, List<SubtitleCue>>> = withContext(Dispatchers.IO) {
                 runCatching {
-                    val request = Request.Builder()
-                        .url(track.url)
-                        .header("Accept", "text/vtt, text/plain, */*")
-                        .build()
-                    okHttpClient.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) {
-                            throw IOException("HTTP ${response.code}")
+                    val rawText = if (track.url.startsWith("content://")) {
+                        readBoundedTextFromUri(track.url)
+                    } else {
+                        val request = Request.Builder()
+                            .url(track.url)
+                            .header("Accept", "text/vtt, text/plain, */*")
+                            .build()
+                        okHttpClient.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) {
+                                throw IOException("HTTP ${response.code}")
+                            }
+                            val body = response.body ?: throw IOException("Empty subtitle body")
+                            if (body.source().request(MAX_SUBTITLE_BYTES + 1L)) {
+                                throw IOException("Subtitle too large")
+                            }
+                            body.string()
                         }
-                        val body = response.body ?: throw IOException("Empty subtitle body")
-                        if (body.source().request(MAX_SUBTITLE_BYTES + 1L)) {
-                            throw IOException("Subtitle too large")
-                        }
-                        WebVttSrtParser.parse(body.string())
                     }
+                    rawText to WebVttSrtParser.parse(rawText)
                 }
             }
             fetchResult.exceptionOrNull()?.let { error ->
@@ -556,15 +565,114 @@ class InAppPlaybackController @Inject constructor(
             }
             if (_state.value.activeSubtitleTrack?.url == track.url) {
                 fetchResult
-                    .onSuccess { cues ->
+                    .onSuccess { (rawText, cues) ->
+                        activeSubtitleRawText = rawText
                         activeSubtitleCues = cues
                         updateActiveSubtitleForPosition(currentPlayerPositionMs())
                     }
                     .onFailure {
+                        activeSubtitleRawText = null
                         activeSubtitleCues = emptyList()
                         _state.update { it.copy(activeSubtitleTrack = null, activeSubtitleText = null) }
                     }
             }
+        }
+    }
+
+    fun loadLocalSubtitle(
+        uriString: String,
+        displayName: String? = null,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        if (!uriString.startsWith("content://") && !uriString.startsWith("file://")) {
+            onResult(false)
+            return
+        }
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = null
+        subtitleFetchJob = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val rawText = readBoundedTextFromUri(uriString)
+                    val cues = WebVttSrtParser.parse(rawText)
+                    check(cues.isNotEmpty()) { "No valid subtitle cues found." }
+                    rawText to cues
+                }
+            }
+            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            result
+                .onSuccess { (rawText, cues) ->
+                    val ext = displayName?.substringAfterLast('.', "")?.lowercase()
+                        ?.takeIf { it == "srt" || it == "vtt" } ?: "vtt"
+                    val label = displayName?.substringBeforeLast('.')?.trim()
+                        ?.takeIf { it.isNotEmpty() } ?: "Local Subtitles"
+                    val localTrack = SubtitleTrack(
+                        languageCode = "local",
+                        languageName = label,
+                        url = uriString,
+                        format = ext,
+                        isAutoGenerated = false
+                    )
+                    activeSubtitleRawText = rawText
+                    activeSubtitleCues = cues
+                    _state.update { current ->
+                        val updatedTracks = (current.availableSubtitles.filterNot { it.url == uriString }) + localTrack
+                        current.copy(
+                            availableSubtitles = updatedTracks,
+                            activeSubtitleTrack = localTrack
+                        )
+                    }
+                    updateActiveSubtitleForPosition(currentPlayerPositionMs())
+                    onResult(true)
+                }
+                .onFailure {
+                    onResult(false)
+                }
+        }
+    }
+
+    fun exportActiveSubtitleToUri(uriString: String, onResult: (Boolean) -> Unit = {}) {
+        val raw = activeSubtitleRawText?.takeIf { it.isNotBlank() }
+        if (raw == null || !uriString.startsWith("content://")) {
+            onResult(false)
+            return
+        }
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = context.contentResolver.openOutputStream(Uri.parse(uriString))
+                        ?: return@runCatching false
+                    out.use { dst ->
+                        dst.write(raw.toByteArray(Charsets.UTF_8))
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            onResult(ok)
+        }
+    }
+
+    private fun readBoundedTextFromUri(uriString: String): String {
+        val uri = Uri.parse(uriString)
+        val input = if (uriString.startsWith("file://")) {
+            File(requireNotNull(uri.path) { "Invalid file URI" }).inputStream()
+        } else {
+            context.contentResolver.openInputStream(uri)
+                ?: throw IOException("Could not open subtitle file.")
+        }
+        return input.use { stream ->
+            val maxAllowed = MAX_SUBTITLE_BYTES.toInt()
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val read = stream.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxAllowed) throw IOException("Subtitle file exceeds 2 MB limit.")
+                out.write(buf, 0, read)
+            }
+            String(out.toByteArray(), Charsets.UTF_8)
         }
     }
 
@@ -719,6 +827,7 @@ class InAppPlaybackController @Inject constructor(
         subtitleFetchJob?.cancel()
         subtitleFetchJob = null
         activeSubtitleCues = emptyList()
+        activeSubtitleRawText = null
         coverArtJob?.cancel()
         _coverArt.value = null
         releasePlayer()

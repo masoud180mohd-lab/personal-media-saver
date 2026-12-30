@@ -21,11 +21,13 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -78,7 +80,10 @@ fun HistoryRow(
     onAddToPlaylist: (() -> Unit)? = null,
     onExtractAudio: (() -> Unit)? = null,
     onSplitStatus: ((Int) -> Unit)? = null,
+    onTrimVideo: (() -> Unit)? = null,
+    onEditAudioTags: (() -> Unit)? = null,
     showVideoTools: Boolean = false,
+    showAudioTagTool: Boolean = false,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     onToggleSelect: (() -> Unit)? = null,
@@ -307,8 +312,24 @@ fun HistoryRow(
                                 }
                             )
                         }
-                        if (showVideoTools && (onExtractAudio != null || onSplitStatus != null)) {
+                        if (showVideoTools && (onExtractAudio != null || onSplitStatus != null || onTrimVideo != null)) {
                             HorizontalDivider()
+                            if (onTrimVideo != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(UiR.string.history_trim_video)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onTrimVideo()
+                                    }
+                                )
+                            }
                             if (onExtractAudio != null) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(UiR.string.history_extract_audio)) },
@@ -355,6 +376,24 @@ fun HistoryRow(
                                     }
                                 )
                             }
+                            HorizontalDivider()
+                        }
+                        if (showAudioTagTool && onEditAudioTags != null) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(stringResource(UiR.string.history_edit_audio_tags)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.EditNote,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEditAudioTags()
+                                }
+                            )
                             HorizontalDivider()
                         }
                         DropdownMenuItem(

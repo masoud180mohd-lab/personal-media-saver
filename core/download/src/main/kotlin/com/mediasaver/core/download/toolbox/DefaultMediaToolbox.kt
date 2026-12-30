@@ -11,6 +11,7 @@ import com.mediasaver.core.common.FileNameSanitizer
 import com.mediasaver.core.database.dao.DownloadDao
 import com.mediasaver.core.database.entity.DownloadEntity
 import com.mediasaver.core.domain.toolbox.MediaToolbox
+import com.mediasaver.core.download.metadata.Mp4MetadataTagger
 import com.mediasaver.core.download.queue.DownloadQueueManager
 import com.mediasaver.core.model.AudioMetadata
 import com.mediasaver.core.model.DownloadStatus
@@ -411,6 +412,338 @@ class DefaultMediaToolbox @Inject constructor(
         }
     }
 
+    override suspend fun trimVideo(
+        sourcePath: String,
+        title: String,
+        platform: PlatformId,
+        startMs: Long,
+        endMs: Long,
+        onProgress: (Int) -> Unit
+    ): Result<DownloadTask> = withContext(Dispatchers.IO) {
+        val tempDir = File(context.cacheDir, TEMP_DIR_NAME).apply { mkdirs() }
+        val jobId = UUID.randomUUID().toString()
+        val outFile = File(tempDir, "trim_$jobId.mp4")
+        val cleanTitle = title.trim().ifBlank { "Clip" }
+        val safeBase = FileNameSanitizer.sanitize(cleanTitle, fallback = "clip").take(48)
+        val requestedStartUs = startMs.coerceAtLeast(0L) * 1_000L
+        val requestedEndUs = endMs.coerceAtLeast(startMs + 1_000L) * 1_000L
+        val targetDurationUs = (requestedEndUs - requestedStartUs).coerceAtLeast(1_000_000L)
+
+        val videoExtractor = openExtractor(sourcePath)
+        var audioExtractor: MediaExtractor? = null
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        var wroteVideo = false
+
+        try {
+            val videoTrackIdx = findTrackIndex(videoExtractor, "video/")
+                ?: throw AppError.MuxingFailed(IllegalStateException("File has no video track."))
+            videoExtractor.selectTrack(videoTrackIdx)
+            val videoFormat = videoExtractor.getTrackFormat(videoTrackIdx)
+            val videoMime = videoFormat.getString(MediaFormat.KEY_MIME).orEmpty()
+            require(videoMime in setOf("video/avc", "video/hevc", "video/mp4v-es")) {
+                "Unsupported video codec for MP4 trimming: $videoMime"
+            }
+
+            val rotationHint = if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                videoFormat.getInteger(MediaFormat.KEY_ROTATION)
+            } else {
+                null
+            }
+
+            videoExtractor.seekTo(requestedStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            while (videoExtractor.sampleTime >= 0L &&
+                (videoExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) == 0
+            ) {
+                coroutineContext.ensureActive()
+                videoExtractor.advance()
+            }
+            val actualStartUs = videoExtractor.sampleTime
+            if (actualStartUs < 0L) {
+                throw AppError.MuxingFailed(IllegalStateException("Selected start point is beyond video end."))
+            }
+
+            val audioProbe = openExtractor(sourcePath)
+            val audioTrackIdx = findTrackIndex(audioProbe, "audio/")
+            val audioFormat = audioTrackIdx?.let { idx ->
+                val fmt = audioProbe.getTrackFormat(idx)
+                if (fmt.getString(MediaFormat.KEY_MIME) == "audio/mp4a-latm") {
+                    audioProbe.selectTrack(idx)
+                    audioProbe.seekTo(actualStartUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    fmt
+                } else {
+                    null
+                }
+            }
+            if (audioFormat != null) {
+                audioExtractor = audioProbe
+            } else {
+                audioProbe.release()
+            }
+
+            val activeMuxer = MediaMuxer(outFile.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = activeMuxer
+            if (rotationHint != null) {
+                activeMuxer.setOrientationHint(rotationHint)
+            }
+            val muxerVideoTrack = activeMuxer.addTrack(videoFormat)
+            val muxerAudioTrack = if (audioFormat != null) activeMuxer.addTrack(audioFormat) else -1
+            activeMuxer.start()
+            muxerStarted = true
+
+            var buffer = ByteBuffer.allocateDirect(DEFAULT_BUFFER_BYTES)
+            val bufferInfo = MediaCodec.BufferInfo()
+            var lastVideoPtsUs = actualStartUs
+            var lastPercent = -1
+
+            suspend fun drainAudioUpTo(limitPtsUs: Long) {
+                val aExt = audioExtractor ?: return
+                if (muxerAudioTrack < 0) return
+                while (true) {
+                    val aPts = aExt.sampleTime
+                    if (aPts < 0L || aPts > limitPtsUs) break
+                    coroutineContext.ensureActive()
+                    if (Build.VERSION.SDK_INT >= 28 && aExt.sampleSize > buffer.capacity()) {
+                        require(aExt.sampleSize <= MAX_SAMPLE_BYTES) { "Oversized audio sample" }
+                        buffer = ByteBuffer.allocateDirect(aExt.sampleSize.toInt())
+                    }
+                    buffer.clear()
+                    val aSize = aExt.readSampleData(buffer, 0)
+                    if (aSize <= 0) break
+                    if (aPts >= actualStartUs) {
+                        bufferInfo.set(0, aSize, aPts - actualStartUs, 0)
+                        activeMuxer.writeSampleData(muxerAudioTrack, buffer, bufferInfo)
+                    }
+                    aExt.advance()
+                }
+            }
+
+            while (true) {
+                coroutineContext.ensureActive()
+                val vPts = videoExtractor.sampleTime
+                if (vPts < 0L || (wroteVideo && vPts > requestedEndUs)) break
+
+                val isSync = (videoExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0
+                if (!wroteVideo && !isSync) {
+                    videoExtractor.advance()
+                    continue
+                }
+
+                if (Build.VERSION.SDK_INT >= 28 && videoExtractor.sampleSize > buffer.capacity()) {
+                    require(videoExtractor.sampleSize <= MAX_SAMPLE_BYTES) { "Oversized video sample" }
+                    buffer = ByteBuffer.allocateDirect(videoExtractor.sampleSize.toInt())
+                }
+                buffer.clear()
+                val vSize = videoExtractor.readSampleData(buffer, 0)
+                if (vSize <= 0) break
+
+                val flags = if (isSync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                bufferInfo.set(0, vSize, (vPts - actualStartUs).coerceAtLeast(0L), flags)
+                activeMuxer.writeSampleData(muxerVideoTrack, buffer, bufferInfo)
+                lastVideoPtsUs = vPts
+                wroteVideo = true
+
+                drainAudioUpTo(vPts)
+
+                val pct = (((vPts - actualStartUs).coerceAtLeast(0L) * 95L) / targetDurationUs)
+                    .coerceIn(0L, 95L).toInt()
+                if (pct > lastPercent) {
+                    lastPercent = pct
+                    onProgress(pct)
+                }
+                videoExtractor.advance()
+            }
+
+            drainAudioUpTo(lastVideoPtsUs)
+            check(wroteVideo) { "No playable video frames found in selected range." }
+            activeMuxer.stop()
+            muxerStarted = false
+            activeMuxer.release()
+            muxer = null
+
+            coroutineContext.ensureActive()
+            val trimTitle = "$cleanTitle (Trimmed)"
+            val savedUri = mediaStoreManager.saveVideo(
+                sourceFile = outFile,
+                fileName = "$safeBase - Trimmed.mp4",
+                platform = platform,
+                mimeType = "video/mp4",
+                subfolder = TRIMMED_SUBFOLDER
+            ).getOrThrow()
+
+            val fileSize = outFile.length()
+            val clipDurSec = ((lastVideoPtsUs - actualStartUs).coerceAtLeast(1_000_000L) / 1_000_000L).toInt()
+            val now = System.currentTimeMillis()
+            val task = DownloadTask(
+                id = jobId,
+                url = sourcePath,
+                platform = platform,
+                mediaId = "trim_$jobId",
+                title = trimTitle,
+                status = DownloadStatus.COMPLETED,
+                selectedQuality = "Trimmed",
+                selectedFormat = "mp4",
+                totalBytes = fileSize,
+                downloadedBytes = fileSize,
+                filePath = savedUri.toString(),
+                mimeType = "video/mp4",
+                createdAt = now,
+                updatedAt = now,
+                completedAt = now,
+                durationSeconds = clipDurSec,
+                subfolder = TRIMMED_SUBFOLDER
+            )
+            downloadDao.insert(task.toCompletedEntity())
+            onProgress(100)
+            Result.success(task)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AppError) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            Result.failure(AppError.MuxingFailed(e))
+        } finally {
+            muxer?.let { m ->
+                if (muxerStarted) runCatching { m.stop() }
+                runCatching { m.release() }
+            }
+            runCatching { videoExtractor.release() }
+            runCatching { audioExtractor?.release() }
+            runCatching { outFile.delete() }
+        }
+    }
+
+    override suspend fun editAudioTags(
+        downloadId: String,
+        title: String,
+        artist: String?,
+        album: String?
+    ): Result<DownloadTask> = withContext(Dispatchers.IO) {
+        val tempDir = File(context.cacheDir, TEMP_DIR_NAME).apply { mkdirs() }
+        val inputCopy = File(tempDir, "tag_in_${UUID.randomUUID()}.m4a")
+        val outputCopy = File(tempDir, "tag_out_${UUID.randomUUID()}.m4a")
+        try {
+            val entity = downloadDao.getById(downloadId)
+                ?: throw AppError.FileWriteFailed(cause = IllegalStateException("Audio item not found."))
+            val sourcePath = entity.filePath?.takeIf { it.isNotBlank() }
+                ?: throw AppError.FileWriteFailed(cause = IllegalStateException("Audio file path is missing."))
+
+            copySourceToFile(sourcePath, inputCopy)
+            val existingTags = Mp4MetadataTagger.readTags(inputCopy)
+            val oldMeta = DownloadQueueManager.decodeTaskMeta(entity.description)
+            val updatedMeta = AudioMetadata(
+                title = title,
+                artist = artist,
+                album = album,
+                trackNumber = oldMeta.trackNumber ?: existingTags.trackNumber,
+                totalTracks = oldMeta.totalTracks ?: existingTags.totalTracks
+            )
+
+            val tagged = Mp4MetadataTagger.tag(
+                inputFile = inputCopy,
+                outputFile = outputCopy,
+                metadata = updatedMeta,
+                coverArt = existingTags.coverArt
+            )
+            check(tagged && outputCopy.isFile && outputCopy.length() > 0L) {
+                "Could not update tags in this audio container."
+            }
+
+            val platform = PlatformId.fromString(entity.platform)
+            val finalPath = if (mediaStoreManager.overwriteOwnedMedia(sourcePath, outputCopy)) {
+                mediaStoreManager.updateAudioMediaStoreMetadata(sourcePath, updatedMeta)
+                sourcePath
+            } else {
+                val safeName = FileNameSanitizer.sanitize(title, fallback = "audio")
+                mediaStoreManager.saveAudio(
+                    sourceFile = outputCopy,
+                    fileName = "$safeName.m4a",
+                    platform = platform,
+                    mimeType = entity.mimeType ?: "audio/mp4",
+                    subfolder = oldMeta.subfolder,
+                    metadata = updatedMeta
+                ).getOrThrow().toString()
+            }
+
+            val newSize = outputCopy.length()
+            val newDesc = DownloadQueueManager.encodeTaskMeta(
+                subfolder = oldMeta.subfolder,
+                artist = artist,
+                album = album,
+                trackNumber = oldMeta.trackNumber,
+                totalTracks = oldMeta.totalTracks
+            )
+            val now = System.currentTimeMillis()
+            downloadDao.updateAudioMetadata(
+                id = entity.id,
+                title = title,
+                description = newDesc,
+                filePath = finalPath,
+                totalBytes = newSize,
+                downloadedBytes = newSize,
+                updatedAt = now
+            )
+
+            Result.success(
+                DownloadTask(
+                    id = entity.id,
+                    url = entity.url,
+                    platform = platform,
+                    mediaId = entity.mediaId,
+                    title = title,
+                    thumbnailUrl = entity.thumbnailUrl,
+                    status = DownloadStatus.COMPLETED,
+                    selectedQuality = entity.selectedQuality,
+                    selectedFormat = entity.selectedFormat,
+                    totalBytes = newSize,
+                    downloadedBytes = newSize,
+                    filePath = finalPath,
+                    mimeType = entity.mimeType,
+                    createdAt = entity.createdAt,
+                    updatedAt = now,
+                    completedAt = entity.completedAt,
+                    durationSeconds = entity.durationSeconds,
+                    subfolder = oldMeta.subfolder,
+                    artist = artist,
+                    album = album,
+                    trackNumber = oldMeta.trackNumber,
+                    totalTracks = oldMeta.totalTracks,
+                    isFavorite = entity.isFavorite
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AppError) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            Result.failure(AppError.FileWriteFailed(cause = e))
+        } finally {
+            runCatching { inputCopy.delete() }
+            runCatching { outputCopy.delete() }
+        }
+    }
+
+    private fun copySourceToFile(sourcePath: String, destination: File) {
+        when {
+            sourcePath.startsWith("content://") -> {
+                val input = context.contentResolver.openInputStream(Uri.parse(sourcePath))
+                    ?: throw IllegalStateException("Cannot open audio URI.")
+                input.use { src ->
+                    destination.outputStream().use { dst -> src.copyTo(dst) }
+                }
+            }
+            sourcePath.startsWith("file://") -> {
+                val path = requireNotNull(Uri.parse(sourcePath).path) { "Invalid file URI" }
+                File(path).copyTo(destination, overwrite = true)
+            }
+            else -> {
+                val file = File(sourcePath)
+                require(file.isFile) { "Audio file does not exist." }
+                file.copyTo(destination, overwrite = true)
+            }
+        }
+    }
+
     private fun openExtractor(sourcePath: String): MediaExtractor {
         val extractor = MediaExtractor()
         when {
@@ -469,6 +802,7 @@ class DefaultMediaToolbox @Inject constructor(
     companion object {
         private const val TEMP_DIR_NAME = "downloads"
         private const val STATUS_CLIPS_SUBFOLDER = "StatusClips"
+        private const val TRIMMED_SUBFOLDER = "Trimmed"
         private const val DEFAULT_BUFFER_BYTES = 2 * 1024 * 1024
         private const val MAX_SAMPLE_BYTES = 32 * 1024 * 1024
 

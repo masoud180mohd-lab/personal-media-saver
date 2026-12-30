@@ -92,4 +92,64 @@ class TempFileManager @Inject constructor(
         }
         return deletedCount
     }
+
+    private val imageCacheDir: File
+        get() = File(context.cacheDir, "image_cache")
+
+    fun calculateTempCacheBytes(): Long = directorySizeBytes(downloadsDir)
+
+    fun calculateImageCacheBytes(): Long = directorySizeBytes(imageCacheDir)
+
+    /**
+     * Deletes all temporary download files not belonging to [activeDownloadIds].
+     * Returns the number of bytes reclaimed.
+     */
+    fun clearInactiveTempFiles(activeDownloadIds: Set<String>): Long {
+        var freedBytes = 0L
+        downloadsDir.listFiles()?.forEach { file ->
+            if (file.isFile && activeDownloadIds.none { file.name.startsWith(it) }) {
+                val len = file.length()
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    freedBytes += len
+                }
+            }
+        }
+        return freedBytes
+    }
+
+    /**
+     * Clears Coil's local disk image cache and returns the number of bytes reclaimed.
+     */
+    fun clearImageCache(): Long {
+        val dir = imageCacheDir
+        if (!dir.exists()) return 0L
+        return deleteChildrenRecursively(dir)
+    }
+
+    private fun directorySizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var total = 0L
+        dir.walkTopDown().forEach { file ->
+            if (file.isFile) {
+                total += file.length()
+            }
+        }
+        return total
+    }
+
+    private fun deleteChildrenRecursively(dir: File): Long {
+        var freed = 0L
+        dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) {
+                freed += deleteChildrenRecursively(child)
+                runCatching { child.delete() }
+            } else {
+                val len = child.length()
+                if (runCatching { child.delete() }.getOrDefault(false)) {
+                    freed += len
+                }
+            }
+        }
+        return freed
+    }
 }

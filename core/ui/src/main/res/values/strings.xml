@@ -313,4 +313,41 @@
     <string name="settings_night_schedule_subtitle">Hold queued downloads until %1$s</string>
     <string name="downloads_waiting_night_schedule">Waiting for night schedule (%1$s)</string>
     <string name="downloads_start_now">Start Now</string>
+
+    <string name="player_subtitles_load_local">Load subtitle file (.srt / .vtt)</string>
+    <string name="player_subtitles_save_local">Save subtitles</string>
+    <string name="player_subtitle_loaded">Subtitles loaded</string>
+    <string name="player_subtitle_load_failed">Could not read subtitle file</string>
+    <string name="player_subtitle_saved">Subtitles saved</string>
+    <string name="player_subtitle_save_failed">Could not save subtitles</string>
+
+    <string name="history_trim_video">Trim Video</string>
+    <string name="history_trim_video_title">Trim Video Clip</string>
+    <string name="history_trim_range_label">%1$s – %2$s • %3$ds</string>
+    <string name="history_trim_action">Trim</string>
+    <string name="history_edit_audio_tags">Edit Audio Tags</string>
+    <string name="history_tag_title">Title</string>
+    <string name="history_tag_artist">Artist</string>
+    <string name="history_tag_album">Album</string>
+    <string name="history_tag_save">Save</string>
+
+    <string name="settings_clear_cache_title">Temporary &amp; Image Cache</string>
+    <string name="settings_clear_cache_subtitle">Using %1$s on disk</string>
+    <string name="settings_clear_cache_action">Clear</string>
+    <string name="settings_verify_library_title">Verify Library Files</string>
+    <string name="settings_verify_library_ok">All saved library records point to existing files</string>
+    <string name="settings_verify_library_missing">%1$d missing files found in history</string>
+    <string name="settings_verify_library_clean">Clean</string>
+    <string name="settings_backup_export">Export Backup</string>
+    <string name="settings_backup_import">Restore Backup</string>
+    <string name="settings_platform_health_title">Platform Status</string>
+    <string name="settings_platform_health_subtitle">Run live checks on all 8 platform adapters</string>
+    <string name="settings_platform_health_run">Check</string>
+    <string name="settings_health_operational">Operational</string>
+    <string name="settings_health_degraded">Degraded</string>
+    <string name="settings_health_broken">Broken</string>
+    <string name="settings_saf_personal_label">WhatsApp Personal folder: %1$s</string>
+    <string name="settings_saf_business_label">WhatsApp Business folder: %1$s</string>
+    <string name="settings_saf_granted">Granted</string>
+    <string name="settings_saf_missing">Not granted</string>
 </resources>

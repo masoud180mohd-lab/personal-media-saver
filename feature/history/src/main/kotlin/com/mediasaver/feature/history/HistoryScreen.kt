@@ -2,6 +2,7 @@ package com.mediasaver.feature.history
 
 import android.content.Context
 import android.content.Intent
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -50,6 +51,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -87,6 +89,8 @@ import com.mediasaver.core.ui.components.HistoryRow
 import com.mediasaver.core.ui.theme.CardShape
 import com.mediasaver.core.ui.theme.ChipShape
 import com.mediasaver.core.ui.theme.MediaSaverTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -172,6 +176,10 @@ fun HistoryScreen(
         onShareSelected = { items -> shareMultipleMedia(context, items) },
         onExtractAudio = { viewModel.extractAudio(it) },
         onSplitStatus = { task, clipSeconds -> viewModel.splitVideoForStatus(task, clipSeconds) },
+        onTrimVideo = { task, startMs, endMs -> viewModel.trimVideo(task, startMs, endMs) },
+        onEditAudioTags = { task, title, artist, album ->
+            viewModel.editAudioTags(task, title, artist, album)
+        },
         onCancelToolJob = { viewModel.cancelActiveToolJob() }
     )
 }
@@ -205,6 +213,8 @@ fun HistoryScreenContent(
     onShareSelected: (List<DownloadTask>) -> Unit = {},
     onExtractAudio: (DownloadTask) -> Unit = {},
     onSplitStatus: (DownloadTask, Int) -> Unit = { _, _ -> },
+    onTrimVideo: (DownloadTask, Long, Long) -> Unit = { _, _, _ -> },
+    onEditAudioTags: (DownloadTask, String, String?, String?) -> Unit = { _, _, _, _ -> },
     onCancelToolJob: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -215,6 +225,8 @@ fun HistoryScreenContent(
     var showBulkAddToPlaylistDialog by remember { mutableStateOf(false) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
     var bulkDeleteFile by remember { mutableStateOf(false) }
+    var trimTargetTask by remember { mutableStateOf<DownloadTask?>(null) }
+    var editTagsTargetTask by remember { mutableStateOf<DownloadTask?>(null) }
 
     val haptic = LocalHapticFeedback.current
 
@@ -757,6 +769,7 @@ fun HistoryScreenContent(
                                     key = { it.id }
                                 ) { item ->
                                     val isLocalVideo = isLocalVideoTask(item)
+                                    val isEditableAudio = isEditableM4aAudioTask(item)
                                     HistoryRow(
                                         task = item,
                                         onOpen = { onOpenMedia(item) },
@@ -766,7 +779,10 @@ fun HistoryScreenContent(
                                         onAddToPlaylist = { playlistTargetDownloadId = item.id },
                                         onExtractAudio = { onExtractAudio(item) },
                                         onSplitStatus = { clipSec -> onSplitStatus(item, clipSec) },
+                                        onTrimVideo = { trimTargetTask = item },
+                                        onEditAudioTags = { editTagsTargetTask = item },
                                         showVideoTools = isLocalVideo,
+                                        showAudioTagTool = isEditableAudio,
                                         isSelectionMode = uiState.isSelectionMode,
                                         isSelected = item.id in uiState.selectedIds,
                                         onToggleSelect = { onToggleSelect(item.id) },
@@ -783,6 +799,7 @@ fun HistoryScreenContent(
                                 key = { it.id }
                             ) { item ->
                                 val isLocalVideo = isLocalVideoTask(item)
+                                val isEditableAudio = isEditableM4aAudioTask(item)
                                 HistoryRow(
                                     task = item,
                                     onOpen = { onOpenMedia(item) },
@@ -792,7 +809,10 @@ fun HistoryScreenContent(
                                     onAddToPlaylist = { playlistTargetDownloadId = item.id },
                                     onExtractAudio = { onExtractAudio(item) },
                                     onSplitStatus = { clipSec -> onSplitStatus(item, clipSec) },
+                                    onTrimVideo = { trimTargetTask = item },
+                                    onEditAudioTags = { editTagsTargetTask = item },
                                     showVideoTools = isLocalVideo,
+                                    showAudioTagTool = isEditableAudio,
                                     isSelectionMode = uiState.isSelectionMode,
                                     isSelected = item.id in uiState.selectedIds,
                                     onToggleSelect = { onToggleSelect(item.id) },
@@ -1015,6 +1035,49 @@ fun HistoryScreenContent(
         )
     }
 
+    // Trim Video Dialog
+    trimTargetTask?.let { target ->
+        val context = LocalContext.current
+        var resolvedDurationMs by remember(target.id, target.filePath) {
+            mutableStateOf((target.durationSeconds ?: 0).coerceAtLeast(0) * 1_000L)
+        }
+        LaunchedEffect(target.id, target.filePath) {
+            if (resolvedDurationMs <= 1_000L && !target.filePath.isNullOrBlank()) {
+                val probed = withContext(Dispatchers.IO) {
+                    probeVideoDurationMs(context, target.filePath!!)
+                }
+                if (probed > 1_000L) resolvedDurationMs = probed
+            }
+        }
+        Dialog(onDismissRequest = { trimTargetTask = null }) {
+            TrimVideoDialogContent(
+                title = target.title ?: stringResource(UiR.string.history_downloaded_media),
+                durationMs = resolvedDurationMs.coerceAtLeast(2_000L),
+                onDismiss = { trimTargetTask = null },
+                onConfirmTrim = { startMs, endMs ->
+                    trimTargetTask = null
+                    onTrimVideo(target, startMs, endMs)
+                }
+            )
+        }
+    }
+
+    // Edit Audio Tags Dialog
+    editTagsTargetTask?.let { target ->
+        Dialog(onDismissRequest = { editTagsTargetTask = null }) {
+            EditAudioTagsDialogContent(
+                initialTitle = target.title.orEmpty(),
+                initialArtist = target.artist.orEmpty(),
+                initialAlbum = target.album.orEmpty(),
+                onDismiss = { editTagsTargetTask = null },
+                onSave = { title, artist, album ->
+                    editTagsTargetTask = null
+                    onEditAudioTags(target, title, artist, album)
+                }
+            )
+        }
+    }
+
     // Offline Studio Progress Dialog
     uiState.toolProgressLabel?.let { label ->
         AlertDialog(
@@ -1223,6 +1286,197 @@ private fun isLocalVideoTask(task: DownloadTask): Boolean {
     val path = task.filePath?.takeIf { it.isNotBlank() } ?: return false
     if (path.startsWith("https://", ignoreCase = true)) return false
     return inferMediaCategory(task) == HistoryMediaTypeFilter.VIDEO
+}
+
+private fun isEditableM4aAudioTask(task: DownloadTask): Boolean {
+    val path = task.filePath?.takeIf { it.isNotBlank() } ?: return false
+    if (path.startsWith("https://", ignoreCase = true)) return false
+    if (inferMediaCategory(task) != HistoryMediaTypeFilter.AUDIO) return false
+    val ext = task.selectedFormat?.lowercase(Locale.ROOT)?.trim().orEmpty()
+    val mime = task.mimeType?.lowercase(Locale.ROOT).orEmpty()
+    return ext == "m4a" || ext == "mp4" || mime == "audio/mp4" || mime == "audio/x-m4a" ||
+        path.endsWith(".m4a", ignoreCase = true)
+}
+
+private fun probeVideoDurationMs(context: Context, rawPath: String): Long = runCatching {
+    val retriever = MediaMetadataRetriever()
+    try {
+        when {
+            rawPath.startsWith("content://") -> retriever.setDataSource(context, Uri.parse(rawPath))
+            rawPath.startsWith("file://") -> retriever.setDataSource(Uri.parse(rawPath).path)
+            else -> retriever.setDataSource(rawPath)
+        }
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+    } finally {
+        runCatching { retriever.release() }
+    }
+}.getOrDefault(0L)
+
+private fun formatClipTimestamp(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return String.format(Locale.US, "%02d:%02d", mins, secs)
+}
+
+@Composable
+internal fun TrimVideoDialogContent(
+    title: String,
+    durationMs: Long,
+    onDismiss: () -> Unit,
+    onConfirmTrim: (startMs: Long, endMs: Long) -> Unit
+) {
+    val safeDuration = durationMs.coerceAtLeast(2_000L).toFloat()
+    var range by remember(durationMs) { mutableStateOf(0f..safeDuration) }
+    val startMs = range.start.toLong().coerceAtLeast(0L)
+    val endMs = range.endInclusive.toLong().coerceAtLeast(startMs)
+    val clipSeconds = ((endMs - startMs) / 1000L).coerceAtLeast(0L)
+    val isValid = (endMs - startMs) >= 1_000L
+
+    Surface(
+        shape = CardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = stringResource(UiR.string.history_trim_video_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = stringResource(
+                    UiR.string.history_trim_range_label,
+                    formatClipTimestamp(startMs),
+                    formatClipTimestamp(endMs),
+                    clipSeconds.toInt()
+                ),
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            RangeSlider(
+                value = range,
+                onValueChange = { next ->
+                    if (next.endInclusive - next.start >= 1_000f) {
+                        range = next
+                    }
+                },
+                valueRange = 0f..safeDuration,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(UiR.string.common_cancel))
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                TextButton(
+                    onClick = { onConfirmTrim(startMs, endMs) },
+                    enabled = isValid
+                ) {
+                    Text(stringResource(UiR.string.history_trim_action), fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EditAudioTagsDialogContent(
+    initialTitle: String,
+    initialArtist: String,
+    initialAlbum: String,
+    onDismiss: () -> Unit,
+    onSave: (title: String, artist: String?, album: String?) -> Unit
+) {
+    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
+    var artist by remember(initialArtist) { mutableStateOf(initialArtist) }
+    var album by remember(initialAlbum) { mutableStateOf(initialAlbum) }
+
+    Surface(
+        shape = CardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(UiR.string.history_edit_audio_tags),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            OutlinedTextField(
+                value = title,
+                onValueChange = { if (it.length <= 120) title = it },
+                singleLine = true,
+                label = { Text(stringResource(UiR.string.history_tag_title)) },
+                shape = ChipShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = artist,
+                onValueChange = { if (it.length <= 80) artist = it },
+                singleLine = true,
+                label = { Text(stringResource(UiR.string.history_tag_artist)) },
+                shape = ChipShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = album,
+                onValueChange = { if (it.length <= 80) album = it },
+                singleLine = true,
+                label = { Text(stringResource(UiR.string.history_tag_album)) },
+                shape = ChipShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(UiR.string.common_cancel))
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                TextButton(
+                    onClick = {
+                        onSave(
+                            title.trim(),
+                            artist.trim().takeIf { it.isNotEmpty() },
+                            album.trim().takeIf { it.isNotEmpty() }
+                        )
+                    },
+                    enabled = title.isNotBlank()
+                ) {
+                    Text(stringResource(UiR.string.history_tag_save), fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
 }
 
 private fun toMediaUri(rawPath: String): Uri =

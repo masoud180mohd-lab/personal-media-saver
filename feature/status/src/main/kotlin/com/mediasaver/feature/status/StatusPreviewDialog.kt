@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -99,6 +100,7 @@ fun StatusPreviewDialog(
     savingStatusId: String?,
     onSaveStatus: (WhatsAppStatus) -> Unit,
     onShareStatus: (WhatsAppStatus) -> Unit,
+    onExtractAudio: ((WhatsAppStatus) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     if (statuses.isEmpty()) return
@@ -125,6 +127,7 @@ fun StatusPreviewDialog(
                 savingStatusId = savingStatusId,
                 onSaveStatus = onSaveStatus,
                 onShareStatus = onShareStatus,
+                onExtractAudio = onExtractAudio,
                 onDismiss = onDismiss,
                 topInset = topInset,
                 bottomInset = bottomInset
@@ -140,6 +143,7 @@ fun StatusPreviewContent(
     savingStatusId: String?,
     onSaveStatus: (WhatsAppStatus) -> Unit,
     onShareStatus: (WhatsAppStatus) -> Unit,
+    onExtractAudio: ((WhatsAppStatus) -> Unit)? = null,
     onDismiss: () -> Unit,
     topInset: Dp = 0.dp,
     bottomInset: Dp = 0.dp
@@ -299,6 +303,25 @@ fun StatusPreviewContent(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+
+                if (onExtractAudio != null && currentStatus.mediaType == StatusMediaType.VIDEO) {
+                    FilledIconButton(
+                        onClick = { onExtractAudio(currentStatus) },
+                        enabled = savingStatusId == null,
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = Color.White.copy(alpha = 0.16f),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = stringResource(UiR.string.history_extract_audio),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
 
                 val isSavingThis = savingStatusId == currentStatus.id

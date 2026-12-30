@@ -122,6 +122,87 @@ class MediaStoreManager @Inject constructor(
         }.getOrDefault(false)
     }
 
+    /**
+     * Checks whether a saved MediaStore entry or local file path still exists and is readable.
+     */
+    suspend fun exists(filePath: String?): Boolean = withContext(Dispatchers.IO) {
+        val raw = filePath?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext false
+        if (raw.startsWith("https://", ignoreCase = true)) return@withContext true
+        runCatching {
+            when {
+                raw.startsWith("content://") -> {
+                    context.contentResolver.openAssetFileDescriptor(Uri.parse(raw), "r")?.use { afd ->
+                        afd.length != 0L
+                    } ?: false
+                }
+                raw.startsWith("file://") -> {
+                    val path = Uri.parse(raw).path ?: return@runCatching false
+                    File(path).isFile
+                }
+                else -> File(raw).isFile
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Replaces the bytes of an owned MediaStore URI or local file in-place.
+     * Returns `true` if overwritten successfully, `false` if write permission is unavailable.
+     */
+    suspend fun overwriteOwnedMedia(filePath: String, sourceFile: File): Boolean = withContext(Dispatchers.IO) {
+        if (!sourceFile.isFile) return@withContext false
+        runCatching {
+            when {
+                filePath.startsWith("content://") -> {
+                    val uri = Uri.parse(filePath)
+                    val out = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: context.contentResolver.openOutputStream(uri, "w")
+                        ?: return@runCatching false
+                    out.use { dst ->
+                        sourceFile.inputStream().use { src ->
+                            src.copyTo(dst)
+                        }
+                    }
+                    true
+                }
+                filePath.startsWith("file://") -> {
+                    val target = File(Uri.parse(filePath).path ?: return@runCatching false)
+                    sourceFile.copyTo(target, overwrite = true)
+                    true
+                }
+                else -> {
+                    val target = File(filePath)
+                    if (!target.exists()) return@runCatching false
+                    sourceFile.copyTo(target, overwrite = true)
+                    true
+                }
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Updates MediaStore audio columns (`TITLE`, `ARTIST`, `ALBUM`, `TRACK`) for an owned `content://` audio URI
+     * so system music players reflect edited metadata immediately.
+     */
+    suspend fun updateAudioMediaStoreMetadata(
+        filePath: String,
+        metadata: AudioMetadata
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!filePath.startsWith("content://")) return@withContext false
+        runCatching {
+            val values = ContentValues().apply {
+                metadata.title?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    put(MediaStore.Audio.AudioColumns.TITLE, it)
+                }
+                put(MediaStore.Audio.AudioColumns.ARTIST, metadata.artist?.trim().orEmpty())
+                put(MediaStore.Audio.AudioColumns.ALBUM, metadata.album?.trim().orEmpty())
+                metadata.trackNumber?.takeIf { it > 0 }?.let {
+                    put(MediaStore.Audio.AudioColumns.TRACK, it)
+                }
+            }
+            context.contentResolver.update(Uri.parse(filePath), values, null, null) > 0
+        }.getOrDefault(false)
+    }
+
     private suspend fun save(
         sourceFile: File,
         fileName: String,

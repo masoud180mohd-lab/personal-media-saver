@@ -365,6 +365,74 @@ class HistoryUiTest {
     }
 
     @Test
+    fun `TrimVideoDialogContent displays formatted range and invokes onConfirmTrim`() {
+        var trimmedRange: Pair<Long, Long>? = null
+        composeTestRule.setContent {
+            TrimVideoDialogContent(
+                title = "Khutba Clip",
+                durationMs = 60_000L,
+                onDismiss = {},
+                onConfirmTrim = { start, end -> trimmedRange = start to end }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Trim Video Clip").assertIsDisplayed()
+        composeTestRule.onNodeWithText("00:00 – 01:00 • 60s").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Trim").performClick()
+        assertEquals(0L to 60_000L, trimmedRange)
+    }
+
+    @Test
+    fun `EditAudioTagsDialogContent trims inputs and invokes onSave`() {
+        var saved: Triple<String, String?, String?>? = null
+        composeTestRule.setContent {
+            EditAudioTagsDialogContent(
+                initialTitle = "Old Title",
+                initialArtist = "Sheikh A",
+                initialAlbum = "Series 1",
+                onDismiss = {},
+                onSave = { title, artist, album -> saved = Triple(title, artist, album) }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Edit Audio Tags").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Save").performClick()
+        assertEquals(Triple("Old Title", "Sheikh A", "Series 1"), saved)
+    }
+
+    @Test
+    fun `HistoryScreenContent shows Edit Audio Tags menu item for local M4A audio`() {
+        val m4a = DownloadTask(
+            id = "m4a_1",
+            url = "https://www.youtube.com/watch?v=m4a1",
+            platform = PlatformId.YOUTUBE,
+            mediaId = "m4a1",
+            title = "Darsa Audio",
+            status = DownloadStatus.COMPLETED,
+            selectedFormat = "m4a",
+            mimeType = "audio/mp4",
+            filePath = "content://media/external_primary/audio/media/77"
+        )
+        composeTestRule.setContent {
+            HistoryScreenContent(
+                uiState = HistoryUiState(completedItems = listOf(m4a)),
+                snackbarHostState = SnackbarHostState(),
+                onClearAll = {},
+                onOpenMedia = {},
+                onShareMedia = {},
+                onDeleteMedia = {},
+                onConfirmDelete = {},
+                onCancelDelete = {},
+                onConfirmClearAll = {},
+                onCancelClearAll = {}
+            )
+        }
+
+        composeTestRule.onNodeWithContentDescription("Options").performClick()
+        composeTestRule.onNodeWithText("Edit Audio Tags").assertIsDisplayed()
+    }
+
+    @Test
     fun `HistoryScreenContent displays multi-select bar and tool progress dialog`() {
         val task = DownloadTask(
             id = "s1",

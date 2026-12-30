@@ -178,7 +178,11 @@ class NightScheduleQueueTest {
         val startedIntent = Shadows.shadowOf(app).nextStartedService
         assertNotNull(startedIntent)
         assertEquals(DownloadService::class.java.name, startedIntent?.component?.className)
-        // Drain background queueScope work before @After closes the in-memory Room DB.
-        queueManager.awaitScheduledBatch()
+        // Wait on real wall-clock time for Dispatchers.IO queueScope to finish markFailed before @After closes DB.
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (db.downloadDao().getById("night_3")?.status == DownloadStatus.FAILED.name) break
+            Thread.sleep(25L)
+        }
     }
 }

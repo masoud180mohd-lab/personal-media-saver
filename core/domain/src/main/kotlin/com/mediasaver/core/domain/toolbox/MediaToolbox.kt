@@ -21,4 +21,20 @@ interface MediaToolbox {
         clipDurationSeconds: Int,
         onProgress: (Int) -> Unit = {}
     ): Result<List<DownloadTask>>
+
+    suspend fun trimVideo(
+        sourcePath: String,
+        title: String,
+        platform: PlatformId,
+        startMs: Long,
+        endMs: Long,
+        onProgress: (Int) -> Unit = {}
+    ): Result<DownloadTask>
+
+    suspend fun editAudioTags(
+        downloadId: String,
+        title: String,
+        artist: String?,
+        album: String?
+    ): Result<DownloadTask>
 }

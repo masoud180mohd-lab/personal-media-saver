@@ -7,6 +7,7 @@ import com.mediasaver.core.domain.usecase.ClearHistoryUseCase
 import com.mediasaver.core.domain.usecase.CreatePlaylistUseCase
 import com.mediasaver.core.domain.usecase.DeleteDownloadUseCase
 import com.mediasaver.core.domain.usecase.DeletePlaylistUseCase
+import com.mediasaver.core.domain.usecase.EditAudioTagsUseCase
 import com.mediasaver.core.domain.usecase.ExtractAudioFromVideoUseCase
 import com.mediasaver.core.domain.usecase.GetDownloadHistoryUseCase
 import com.mediasaver.core.domain.usecase.ObservePlaylistDownloadIdsUseCase
@@ -14,6 +15,7 @@ import com.mediasaver.core.domain.usecase.ObservePlaylistsUseCase
 import com.mediasaver.core.domain.usecase.RemoveFromPlaylistUseCase
 import com.mediasaver.core.domain.usecase.SplitVideoForStatusUseCase
 import com.mediasaver.core.domain.usecase.ToggleFavoriteUseCase
+import com.mediasaver.core.domain.usecase.TrimVideoUseCase
 import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.HistoryMediaTypeFilter
 import com.mediasaver.core.model.HistorySortOrder
@@ -47,7 +49,9 @@ class HistoryViewModel @Inject constructor(
     private val addToPlaylistUseCase: AddToPlaylistUseCase,
     private val removeFromPlaylistUseCase: RemoveFromPlaylistUseCase,
     private val extractAudioFromVideoUseCase: ExtractAudioFromVideoUseCase,
-    private val splitVideoForStatusUseCase: SplitVideoForStatusUseCase
+    private val splitVideoForStatusUseCase: SplitVideoForStatusUseCase,
+    private val trimVideoUseCase: TrimVideoUseCase,
+    private val editAudioTagsUseCase: EditAudioTagsUseCase
 ) : ViewModel() {
 
     private data class DialogState(
@@ -364,6 +368,55 @@ class HistoryViewModel @Inject constructor(
 
     fun cancelActiveToolJob() {
         activeToolJob?.cancel()
+    }
+
+    fun trimVideo(task: DownloadTask, startMs: Long, endMs: Long) {
+        val path = task.filePath?.takeIf { it.isNotBlank() } ?: run {
+            _userMessage.value = "Media file is missing"
+            return
+        }
+        if (activeToolJob?.isActive == true) {
+            _userMessage.value = "Another media tool job is already running"
+            return
+        }
+        activeToolJob = viewModelScope.launch {
+            _toolState.value = ToolProgressState(label = "Trimming video...", percent = 0)
+            try {
+                trimVideoUseCase(
+                    sourcePath = path,
+                    title = task.title ?: "Clip",
+                    platform = task.platform,
+                    startMs = startMs,
+                    endMs = endMs,
+                    onProgress = { pct -> _toolState.update { it.copy(percent = pct) } }
+                )
+                    .onSuccess { _userMessage.value = "Trimmed clip saved" }
+                    .onFailure { e -> _userMessage.value = e.localizedMessage ?: "Failed to trim video" }
+            } catch (_: CancellationException) {
+                _userMessage.value = "Video trimming cancelled"
+            } finally {
+                _toolState.value = ToolProgressState()
+                activeToolJob = null
+            }
+        }
+    }
+
+    fun editAudioTags(task: DownloadTask, title: String, artist: String?, album: String?) {
+        viewModelScope.launch {
+            _toolState.value = ToolProgressState(label = "Saving audio tags...", percent = null)
+            try {
+                editAudioTagsUseCase(
+                    downloadId = task.id,
+                    title = title,
+                    artist = artist,
+                    album = album
+                )
+                    .onSuccess { _userMessage.value = "Audio tags updated" }
+                    .onFailure { e -> _userMessage.value = e.localizedMessage ?: "Failed to update audio tags" }
+            } finally {
+                _toolState.value = ToolProgressState()
+            }
+        }
     }
 
     fun dismissMessage() {

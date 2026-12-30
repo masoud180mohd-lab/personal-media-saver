@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FitScreen
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
@@ -66,6 +67,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.AlertDialog
@@ -352,7 +354,9 @@ fun FullAudioPlayerSheet(
     onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
     onSetSleepAtEndOfMedia: (() -> Unit)? = null,
     onCancelSleepTimer: (() -> Unit)? = null,
-    onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null
+    onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null,
+    onLoadLocalSubtitle: (() -> Unit)? = null,
+    onExportActiveSubtitle: (() -> Unit)? = null
 ) {
     if (state.currentItem == null) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -396,7 +400,9 @@ fun FullAudioPlayerContent(
     onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
     onSetSleepAtEndOfMedia: (() -> Unit)? = null,
     onCancelSleepTimer: (() -> Unit)? = null,
-    onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null
+    onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null,
+    onLoadLocalSubtitle: (() -> Unit)? = null,
+    onExportActiveSubtitle: (() -> Unit)? = null
 ) {
     val item = state.currentItem ?: return
     val isStream = state.isRemoteStream
@@ -710,7 +716,9 @@ fun InAppVideoPlayerDialog(
     onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
     onSetSleepAtEndOfMedia: (() -> Unit)? = null,
     onCancelSleepTimer: (() -> Unit)? = null,
-    onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null
+    onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null,
+    onLoadLocalSubtitle: (() -> Unit)? = null,
+    onExportActiveSubtitle: (() -> Unit)? = null
 ) {
     val item = state.currentItem ?: return
     val isStream = state.isRemoteStream
@@ -1175,7 +1183,9 @@ fun InAppVideoPlayerDialog(
                                             }
                                         )
                                     }
-                                    if (onSelectSubtitle != null && state.availableSubtitles.isNotEmpty()) {
+                                    if ((onSelectSubtitle != null || onLoadLocalSubtitle != null) &&
+                                        (state.availableSubtitles.isNotEmpty() || onLoadLocalSubtitle != null)
+                                    ) {
                                         HudActionChip(
                                             icon = Icons.Rounded.ClosedCaption,
                                             label = stringResource(UiR.string.player_subtitles_cc),
@@ -1447,14 +1457,26 @@ fun InAppVideoPlayerDialog(
             )
         }
 
-        if (showSubtitleDialog && onSelectSubtitle != null) {
+        if (showSubtitleDialog && (onSelectSubtitle != null || onLoadLocalSubtitle != null)) {
             SubtitlePickerDialog(
                 tracks = state.availableSubtitles,
                 activeTrack = state.activeSubtitleTrack,
                 onDismiss = { showSubtitleDialog = false },
                 onSelect = { track ->
                     showSubtitleDialog = false
-                    onSelectSubtitle(track)
+                    onSelectSubtitle?.invoke(track)
+                },
+                onLoadLocal = onLoadLocalSubtitle?.let { loader ->
+                    {
+                        showSubtitleDialog = false
+                        loader()
+                    }
+                },
+                onExportActive = onExportActiveSubtitle?.let { exporter ->
+                    {
+                        showSubtitleDialog = false
+                        exporter()
+                    }
                 }
             )
         }
@@ -1466,7 +1488,9 @@ private fun SubtitlePickerDialog(
     tracks: List<SubtitleTrack>,
     activeTrack: SubtitleTrack?,
     onDismiss: () -> Unit,
-    onSelect: (SubtitleTrack?) -> Unit
+    onSelect: (SubtitleTrack?) -> Unit,
+    onLoadLocal: (() -> Unit)? = null,
+    onExportActive: (() -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1536,6 +1560,57 @@ private fun SubtitlePickerDialog(
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                if (onLoadLocal != null || (onExportActive != null && activeTrack != null)) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                    if (onLoadLocal != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(ThumbShape)
+                                .clickable { onLoadLocal() }
+                                .padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(UiR.string.player_subtitles_load_local),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    if (onExportActive != null && activeTrack != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(ThumbShape)
+                                .clickable { onExportActive() }
+                                .padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SaveAlt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(UiR.string.player_subtitles_save_local),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }

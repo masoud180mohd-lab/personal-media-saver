@@ -3,10 +3,13 @@ package com.mediasaver.feature.status
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mediasaver.core.domain.usecase.CheckStatusPermissionUseCase
+import com.mediasaver.core.domain.usecase.ExtractAudioFromVideoUseCase
 import com.mediasaver.core.domain.usecase.ObserveStatusesUseCase
 import com.mediasaver.core.domain.usecase.SaveStatusUriUseCase
 import com.mediasaver.core.domain.usecase.SaveStatusUseCase
 import com.mediasaver.core.domain.usecase.ScanStatusesUseCase
+import com.mediasaver.core.model.PlatformId
+import com.mediasaver.core.model.StatusMediaType
 import com.mediasaver.core.model.WhatsAppStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +27,8 @@ class StatusViewModel @Inject constructor(
     private val scanStatusesUseCase: ScanStatusesUseCase,
     private val saveStatusUseCase: SaveStatusUseCase,
     private val observeStatusesUseCase: ObserveStatusesUseCase,
-    private val saveStatusUriUseCase: SaveStatusUriUseCase
+    private val saveStatusUriUseCase: SaveStatusUriUseCase,
+    private val extractAudioFromVideoUseCase: ExtractAudioFromVideoUseCase
 ) : ViewModel() {
 
     private val _isPermissionGranted = MutableStateFlow(false)
@@ -131,6 +135,34 @@ class StatusViewModel @Inject constructor(
                 failedCount == 0 -> "Saved $savedCount statuses to gallery!"
                 savedCount > 0 -> "Saved $savedCount of ${toSave.size} statuses ($failedCount failed)"
                 else -> "Failed to save status: ${firstError ?: "Unknown error"}"
+            }
+        }
+    }
+
+    fun extractAudioFromStatus(status: WhatsAppStatus) {
+        if (status.mediaType != StatusMediaType.VIDEO) return
+        val sourcePath = status.savedPath?.takeIf { it.isNotBlank() } ?: status.uriString
+        if (sourcePath.isBlank()) {
+            _userMessage.value = "Video source is unavailable"
+            return
+        }
+        viewModelScope.launch {
+            _savingStatusId.value = status.id
+            try {
+                val baseTitle = status.fileName.substringBeforeLast('.').ifBlank { "WhatsApp Status" }
+                extractAudioFromVideoUseCase(
+                    sourcePath = sourcePath,
+                    title = baseTitle,
+                    platform = PlatformId.WHATSAPP
+                )
+                    .onSuccess {
+                        _userMessage.value = "Audio extracted and saved"
+                    }
+                    .onFailure { error ->
+                        _userMessage.value = error.localizedMessage ?: "Failed to extract audio"
+                    }
+            } finally {
+                _savingStatusId.value = null
             }
         }
     }

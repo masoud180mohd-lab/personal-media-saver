@@ -313,4 +313,41 @@
     <string name="settings_night_schedule_subtitle">Subirisha upakuaji mpya hadi %1$s</string>
     <string name="downloads_waiting_night_schedule">Inasubiri ratiba ya usiku (%1$s)</string>
     <string name="downloads_start_now">Anza Sasa</string>
+
+    <string name="player_subtitles_load_local">Pakia faili la manukuu (.srt / .vtt)</string>
+    <string name="player_subtitles_save_local">Hifadhi manukuu</string>
+    <string name="player_subtitle_loaded">Manukuu yamepakiwa</string>
+    <string name="player_subtitle_load_failed">Imeshindikana kusoma faili la manukuu</string>
+    <string name="player_subtitle_saved">Manukuu yamehifadhiwa</string>
+    <string name="player_subtitle_save_failed">Imeshindikana kuhifadhi manukuu</string>
+
+    <string name="history_trim_video">Kata Video</string>
+    <string name="history_trim_video_title">Kata Kipande cha Video</string>
+    <string name="history_trim_range_label">%1$s – %2$s • sek %3$d</string>
+    <string name="history_trim_action">Kata</string>
+    <string name="history_edit_audio_tags">Hariri Maelezo ya Sauti</string>
+    <string name="history_tag_title">Kichwa</string>
+    <string name="history_tag_artist">Msanii / Mzungumzaji</string>
+    <string name="history_tag_album">Albamu / Mfululizo</string>
+    <string name="history_tag_save">Hifadhi</string>
+
+    <string name="settings_clear_cache_title">Cache ya Muda na Picha</string>
+    <string name="settings_clear_cache_subtitle">Inatumia %1$s kwenye hifadhi</string>
+    <string name="settings_clear_cache_action">Futa</string>
+    <string name="settings_verify_library_title">Kagua Faili za Historia</string>
+    <string name="settings_verify_library_ok">Rekodi zote za historia zina faili zake kwenye kifaa</string>
+    <string name="settings_verify_library_missing">Faili %1$d zimekosekana kwenye galeria</string>
+    <string name="settings_verify_library_clean">Safisha</string>
+    <string name="settings_backup_export">Hifadhi Nakala</string>
+    <string name="settings_backup_import">Rejesha Nakala</string>
+    <string name="settings_platform_health_title">Hali ya Majukwaa</string>
+    <string name="settings_platform_health_subtitle">Kagua afya ya majukwaa yote 8 sasa</string>
+    <string name="settings_platform_health_run">Kagua</string>
+    <string name="settings_health_operational">Inafanya kazi</string>
+    <string name="settings_health_degraded">Inasuasua</string>
+    <string name="settings_health_broken">Haifanyi kazi</string>
+    <string name="settings_saf_personal_label">Folda ya WhatsApp Binafsi: %1$s</string>
+    <string name="settings_saf_business_label">Folda ya WhatsApp Biashara: %1$s</string>
+    <string name="settings_saf_granted">Imeruhusiwa</string>
+    <string name="settings_saf_missing">Haijaruhusiwa</string>
 </resources>

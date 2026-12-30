@@ -158,7 +158,8 @@ fun StatusBrowserScreen(
         onSaveStatus = { viewModel.saveStatus(it) },
         onSaveStatuses = { viewModel.saveStatuses(it) },
         onSetFilter = { viewModel.setFilter(it) },
-        onToggleBusiness = { viewModel.toggleBusinessWhatsApp(it) }
+        onToggleBusiness = { viewModel.toggleBusinessWhatsApp(it) },
+        onExtractAudio = { viewModel.extractAudioFromStatus(it) }
     )
 }
 
@@ -173,7 +174,8 @@ fun StatusBrowserScreenContent(
     onSaveStatus: (WhatsAppStatus) -> Unit,
     onSaveStatuses: (List<WhatsAppStatus>) -> Unit = { list -> list.forEach(onSaveStatus) },
     onSetFilter: (StatusFilter) -> Unit,
-    onToggleBusiness: (Boolean) -> Unit = {}
+    onToggleBusiness: (Boolean) -> Unit = {},
+    onExtractAudio: ((WhatsAppStatus) -> Unit)? = null
 ) {
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedStatusIds by remember { mutableStateOf(setOf<String>()) }
@@ -664,6 +666,7 @@ fun StatusBrowserScreenContent(
                 onSaveStatus(status)
             },
             onShareStatus = { status -> shareStatusMedia(context, status) },
+            onExtractAudio = onExtractAudio,
             onDismiss = { previewStatusId = null }
         )
     }

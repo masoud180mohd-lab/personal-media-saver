@@ -140,6 +140,31 @@ interface DownloadDao {
     @Query("UPDATE downloads SET isFavorite = :isFavorite, updatedAt = :updatedAt WHERE id = :id")
     suspend fun setFavorite(id: String, isFavorite: Boolean, updatedAt: Long = System.currentTimeMillis())
 
+    @Query(
+        """
+        UPDATE downloads
+        SET title = :title,
+            description = :description,
+            filePath = :filePath,
+            totalBytes = :totalBytes,
+            downloadedBytes = :downloadedBytes,
+            updatedAt = :updatedAt
+        WHERE id = :id
+        """
+    )
+    suspend fun updateAudioMetadata(
+        id: String,
+        title: String,
+        description: String?,
+        filePath: String,
+        totalBytes: Long,
+        downloadedBytes: Long,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("SELECT * FROM downloads WHERE status = 'COMPLETED'")
+    suspend fun getCompletedDownloadsSnapshot(): List<DownloadEntity>
+
     @Query("SELECT * FROM downloads WHERE status IN ('QUEUED', 'EXTRACTING', 'DOWNLOADING', 'MUXING') ORDER BY createdAt ASC")
     suspend fun findActiveDownloads(): List<DownloadEntity>
 

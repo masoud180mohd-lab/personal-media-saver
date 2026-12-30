@@ -1,6 +1,11 @@
 package com.mediasaver.ui
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -108,6 +113,39 @@ fun MediaSaverApp(
     val downloadQueuedToast = stringResource(UiR.string.player_download_queued)
     val duplicateToast = stringResource(UiR.string.home_duplicate_item)
     val muxErrorToast = stringResource(UiR.string.error_muxing_failed)
+    val subtitleLoadedToast = stringResource(UiR.string.player_subtitle_loaded)
+    val subtitleLoadFailedToast = stringResource(UiR.string.player_subtitle_load_failed)
+    val subtitleSavedToast = stringResource(UiR.string.player_subtitle_saved)
+    val subtitleSaveFailedToast = stringResource(UiR.string.player_subtitle_save_failed)
+
+    val loadSubtitleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null && playbackController != null) {
+            val displayName = resolveDisplayName(context, uri)
+            playbackController.loadLocalSubtitle(uri.toString(), displayName) { loaded ->
+                Toast.makeText(
+                    context,
+                    if (loaded) subtitleLoadedToast else subtitleLoadFailedToast,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val exportSubtitleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/vtt")
+    ) { uri: Uri? ->
+        if (uri != null && playbackController != null) {
+            playbackController.exportActiveSubtitleToUri(uri.toString()) { saved ->
+                Toast.makeText(
+                    context,
+                    if (saved) subtitleSavedToast else subtitleSaveFailedToast,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     val continueItem = remember(completedDownloads, playbackState.hasActiveItem, playbackState.isPlaying) {
         val recent = playbackController?.getMostRecentResumableEntry() ?: return@remember null
@@ -460,7 +498,26 @@ fun MediaSaverApp(
             },
             onSelectSubtitle = playbackController?.let { controller ->
                 { track -> controller.selectSubtitleTrack(track) }
+            },
+            onLoadLocalSubtitle = playbackController?.let {
+                { loadSubtitleLauncher.launch(arrayOf("text/vtt", "application/x-subrip", "text/plain", "*/*")) }
+            },
+            onExportActiveSubtitle = playbackController?.let {
+                {
+                    val activeTrack = playbackState.activeSubtitleTrack
+                    val baseTitle = playbackState.currentItem?.title?.replace(Regex("""[^\w\- ]+"""), "")
+                        ?.trim()?.take(40)?.ifBlank { "subtitles" } ?: "subtitles"
+                    val lang = activeTrack?.languageCode?.ifBlank { "cc" } ?: "cc"
+                    val ext = activeTrack?.format?.takeIf { it == "srt" || it == "vtt" } ?: "vtt"
+                    exportSubtitleLauncher.launch("${baseTitle}_${lang}.$ext")
+                }
             }
         )
     }
 }
+
+private fun resolveDisplayName(context: Context, uri: Uri): String? = runCatching {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    }
+}.getOrNull()

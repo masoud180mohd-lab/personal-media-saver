@@ -581,4 +581,43 @@ This document provides the definitive, end-to-end Quality Assurance (QA) checkli
 | **Section 7** | Download History | 4 | 100% | `[ ] PASS / [ ] FAIL` |
 | **Section 8** | Settings & Preferences | 4 | 100% | `[ ] PASS / [ ] FAIL` |
 | **Section 9** | Edge Cases & Chaos | 7 | 100% | `[ ] PASS / [ ] FAIL` |
-| **TOTAL** | **All MVP Journeys** | **36** | **100%** | **FINAL VERDICT: [ ] APPROVED** |
+| **Section 11** | v1.4.0 Offline Studio v2, Subtitles, Backup & Diagnostics | 7 | 100% | `[ ] PASS / [ ] FAIL` |
+| **TOTAL** | **All Journeys** | **43** | **100%** | **FINAL VERDICT: [ ] APPROVED** |
+
+---
+
+## 11. v1.4.0 Additions — Offline Studio v2, Subtitles, Backup & Diagnostics
+
+### 11.1 Video Trimmer (Zero Re-encoding)
+- Open **History** -> Overflow menu on a saved MP4 video -> **Trim Video**.
+- Adjust `RangeSlider` to select a clip >= 1s -> Tap **Trim**.
+- **Expected**: Progress dialog appears with `%` and **Cancel**; finished clip saves to `Movies/MediaSaver/<Platform>/Trimmed` and appears in History without re-encoding or corrupting the original.
+
+### 11.2 Local `.srt` / `.vtt` Subtitle Loading & Export
+- Open an **offline video** or **YouTube stream** in the in-app player -> Tap **CC**.
+- Choose **Load subtitle file (.srt / .vtt)** and pick a UTF-8 Arabic or Swahili file (<= 2 MB).
+- **Expected**: BiDi/RTL captions render cleanly synced to playback position. When a track is active, **Save subtitles** exports via SAF `CreateDocument`.
+
+### 11.3 Audio Tag Editor (M4A)
+- Open **History** -> Overflow menu on an M4A audio file -> **Edit Audio Tags**.
+- Update Title, Artist, and Album -> Tap **Save**.
+- **Expected**: Embedded MP4 tags and Room row update while preserving embedded cover art (`covr`).
+
+### 11.4 Extract Audio from WhatsApp Video Status
+- Open **Status** -> Tap a **VIDEO** status -> Tap the audio extraction icon (`GraphicEq`).
+- **Expected**: Audio track saves to `Music/MediaSaver/WhatsApp/` and appears in History.
+
+### 11.5 Storage Cache Cleanup & Missing-File Scanner
+- Open **Settings -> Storage**.
+- Verify displayed cache size (`Temporary & Image Cache`) -> Tap **Clear**.
+- Delete a saved gallery file outside the app -> Re-open **Settings** -> **Verify Library Files** shows missing count -> Tap **Clean**.
+- **Expected**: Active/paused downloads are untouched; stale cache and missing history rows are cleaned cleanly.
+
+### 11.6 Offline JSON Backup & Restore (SAF)
+- Open **Settings -> Storage -> Export Backup** -> Save `media_saver_backup.json`.
+- Reset preferences or delete a playlist -> Tap **Restore Backup** -> Select the JSON file.
+- **Expected**: Portable settings, favorites, and playlists restore cleanly while device-specific WhatsApp SAF folder URIs remain untouched.
+
+### 11.7 8-Platform Health Diagnostics
+- Open **Settings -> Data & Privacy -> Platform Status -> Check**.
+- **Expected**: All 8 adapters run concurrently (8s timeout) and report `Operational`, `Degraded`, or `Broken` with response latency (`ms`), plus WhatsApp Personal & Business SAF folder permission status.
