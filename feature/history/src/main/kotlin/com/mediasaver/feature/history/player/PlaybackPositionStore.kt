@@ -2,6 +2,7 @@ package com.mediasaver.feature.history.player
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.mediasaver.core.model.AudioEqPreset
 import com.mediasaver.core.model.SUPPORTED_PLAYBACK_SPEEDS
 import com.mediasaver.core.model.shouldResetSavedPosition
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -18,6 +19,8 @@ interface PlaybackPositionStore {
     fun getMostRecentEntry(): Pair<String, Long>? = null
     fun getPlaybackSpeed(): Float
     fun savePlaybackSpeed(speed: Float)
+    fun getEqPreset(): AudioEqPreset = AudioEqPreset.FLAT
+    fun saveEqPreset(preset: AudioEqPreset) {}
 }
 
 @Singleton
@@ -87,6 +90,15 @@ class SharedPreferencesPlaybackPositionStore(
         prefs.edit().putFloat(KEY_SPEED, normalized).apply()
     }
 
+    override fun getEqPreset(): AudioEqPreset {
+        val raw = prefs.getString(KEY_EQ_PRESET, null) ?: return AudioEqPreset.FLAT
+        return runCatching { AudioEqPreset.valueOf(raw) }.getOrDefault(AudioEqPreset.FLAT)
+    }
+
+    override fun saveEqPreset(preset: AudioEqPreset) {
+        prefs.edit().putString(KEY_EQ_PRESET, preset.name).apply()
+    }
+
     private fun trimOldestIfNeeded(editor: SharedPreferences.Editor, keepId: String) {
         val timestamps = prefs.all.entries
             .asSequence()
@@ -113,6 +125,7 @@ class SharedPreferencesPlaybackPositionStore(
         private const val POS_PREFIX = "pos_"
         private const val TS_PREFIX = "ts_"
         private const val KEY_SPEED = "playback_speed"
+        private const val KEY_EQ_PRESET = "audio_eq_preset"
         const val MIN_RESUME_MS = 3_000L
         const val MAX_ENTRIES = 200
     }

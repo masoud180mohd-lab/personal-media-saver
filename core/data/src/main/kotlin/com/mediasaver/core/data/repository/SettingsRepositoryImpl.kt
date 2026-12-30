@@ -42,6 +42,7 @@ class SettingsRepositoryImpl @Inject constructor(
         val NIGHT_SCHEDULE_ENABLED = booleanPreferencesKey("night_schedule_enabled")
         val NIGHT_START_HOUR = intPreferencesKey("night_start_hour")
         val NIGHT_END_HOUR = intPreferencesKey("night_end_hour")
+        val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
     }
 
     override val settings: Flow<AppSettings> = dataStore.data
@@ -69,7 +70,8 @@ class SettingsRepositoryImpl @Inject constructor(
                 languageCode = preferences[PreferencesKeys.LANGUAGE_CODE] ?: "",
                 nightScheduleEnabled = preferences[PreferencesKeys.NIGHT_SCHEDULE_ENABLED] ?: false,
                 nightStartHour = (preferences[PreferencesKeys.NIGHT_START_HOUR] ?: 0).mod(24),
-                nightEndHour = (preferences[PreferencesKeys.NIGHT_END_HOUR] ?: 6).mod(24)
+                nightEndHour = (preferences[PreferencesKeys.NIGHT_END_HOUR] ?: 6).mod(24),
+                appLockEnabled = preferences[PreferencesKeys.APP_LOCK_ENABLED] ?: false
             )
         }
 
@@ -158,6 +160,12 @@ class SettingsRepositoryImpl @Inject constructor(
             preferences[PreferencesKeys.NIGHT_SCHEDULE_ENABLED] = enabled
             preferences[PreferencesKeys.NIGHT_START_HOUR] = startHour.mod(24)
             preferences[PreferencesKeys.NIGHT_END_HOUR] = endHour.mod(24)
+        }
+    }
+
+    override suspend fun updateAppLockEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.APP_LOCK_ENABLED] = enabled
         }
     }
 

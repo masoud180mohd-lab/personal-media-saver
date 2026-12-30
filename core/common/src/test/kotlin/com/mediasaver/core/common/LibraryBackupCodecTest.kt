@@ -95,5 +95,19 @@ class LibraryBackupCodecTest {
         """.trimIndent()
         val parsed = LibraryBackupCodec.decode(unsafeEntries).getOrThrow()
         assertEquals(listOf("ok1"), parsed.favoriteKeys.map { it.mediaId })
+        assertFalse(parsed.settings.appLockEnabled)
+    }
+
+    @Test
+    fun `decode preserves optional appLockEnabled when present and defaults false for older backups`() {
+        val withLock = LibraryBackupCodec.encode(
+            LibraryBackupPayload(
+                exportedAtEpochMs = 500L,
+                settings = AppSettings(appLockEnabled = true),
+                favoriteKeys = emptyList(),
+                playlists = emptyList()
+            )
+        )
+        assertTrue(LibraryBackupCodec.decode(withLock).getOrThrow().settings.appLockEnabled)
     }
 }

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -34,6 +35,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -58,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -66,7 +70,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -75,8 +81,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.HistoryMediaTypeFilter
 import com.mediasaver.core.model.HistorySortOrder
@@ -101,11 +110,26 @@ import java.util.Locale
 fun HistoryScreen(
     modifier: Modifier = Modifier,
     onPlayInApp: ((task: DownloadTask, queue: List<DownloadTask>, isVideo: Boolean) -> Unit)? = null,
+    onRequestVaultAuth: (((Boolean) -> Unit) -> Unit)? = null,
+    onVaultVisibleChanged: ((Boolean) -> Unit)? = null,
     viewModel: HistoryViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    var previewImageTask by remember { mutableStateOf<DownloadTask?>(null) }
+
+    LaunchedEffect(uiState.isVaultMode, uiState.isVaultUnlocked) {
+        onVaultVisibleChanged?.invoke(uiState.isVaultMode && uiState.isVaultUnlocked)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onVaultVisibleChanged?.invoke(false)
+            previewImageTask = null
+            viewModel.lockVault()
+        }
+    }
 
     LaunchedEffect(uiState.userMessage) {
         uiState.userMessage?.let { msg ->
@@ -127,11 +151,15 @@ fun HistoryScreen(
             }
             val isAudio = mime?.startsWith("audio/") == true
             val isVideo = mime?.startsWith("video/") == true
-            if (onPlayInApp != null && !path.isNullOrBlank() && (isAudio || isVideo)) {
-                val baseQueue = if (uiState.activePlaylistId != null && uiState.activePlaylistDownloadIds.isNotEmpty()) {
-                    uiState.completedItems.filter { it.id in uiState.activePlaylistDownloadIds }
-                } else {
-                    uiState.completedItems
+            val isImage = mime?.startsWith("image/") == true
+            if (isImage && !path.isNullOrBlank()) {
+                previewImageTask = task
+            } else if (onPlayInApp != null && !path.isNullOrBlank() && (isAudio || isVideo)) {
+                val baseQueue = when {
+                    uiState.isVaultMode && uiState.isVaultUnlocked -> uiState.vaultItems
+                    uiState.activePlaylistId != null && uiState.activePlaylistDownloadIds.isNotEmpty() ->
+                        uiState.completedItems.filter { it.id in uiState.activePlaylistDownloadIds }
+                    else -> uiState.completedItems
                 }
                 val siblingQueue = baseQueue.filter { candidate ->
                     val cPath = candidate.filePath?.takeIf { it.isNotBlank() } ?: return@filter false
@@ -180,8 +208,103 @@ fun HistoryScreen(
         onEditAudioTags = { task, title, artist, album ->
             viewModel.editAudioTags(task, title, artist, album)
         },
-        onCancelToolJob = { viewModel.cancelActiveToolJob() }
+        onCancelToolJob = { viewModel.cancelActiveToolJob() },
+        onToggleVaultMode = {
+            if (uiState.isVaultMode) {
+                viewModel.setVaultMode(false)
+            } else {
+                val auth = onRequestVaultAuth
+                if (auth != null) {
+                    auth { ok ->
+                        if (ok) viewModel.setVaultUnlocked(true)
+                    }
+                } else {
+                    viewModel.setVaultUnlocked(true)
+                }
+            }
+        },
+        onMoveToVault = { viewModel.moveToVault(it) },
+        onRestoreFromVault = { viewModel.restoreFromVault(it) }
     )
+
+    previewImageTask?.let { imageTask ->
+        val path = imageTask.filePath
+        if (!path.isNullOrBlank()) {
+            InAppImageViewerDialog(
+                title = imageTask.title ?: stringResource(UiR.string.history_downloaded_media),
+                imageUri = toMediaUri(path),
+                onDismiss = { previewImageTask = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun InAppImageViewerDialog(
+    title: String,
+    imageUri: Uri,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            SubcomposeAsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(imageUri)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = title,
+                contentScale = ContentScale.Fit,
+                loading = {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = Color.White)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 64.dp, bottom = 24.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(start = 16.dp, end = 8.dp, top = 36.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(UiR.string.common_close),
+                        tint = Color.White
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -215,7 +338,10 @@ fun HistoryScreenContent(
     onSplitStatus: (DownloadTask, Int) -> Unit = { _, _ -> },
     onTrimVideo: (DownloadTask, Long, Long) -> Unit = { _, _, _ -> },
     onEditAudioTags: (DownloadTask, String, String?, String?) -> Unit = { _, _, _, _ -> },
-    onCancelToolJob: () -> Unit = {}
+    onCancelToolJob: () -> Unit = {},
+    onToggleVaultMode: () -> Unit = {},
+    onMoveToVault: (DownloadTask) -> Unit = {},
+    onRestoreFromVault: (DownloadTask) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedPlatform by remember { mutableStateOf<PlatformId?>(null) }
@@ -360,7 +486,7 @@ fun HistoryScreenContent(
                     }
                 }
             } else {
-                // Screen Header: Title + Clear All button
+                // Screen Header: Title + Vault chip + Clear All button
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -368,27 +494,72 @@ fun HistoryScreenContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
-                            text = stringResource(UiR.string.history_title),
+                            text = if (uiState.isVaultMode && uiState.isVaultUnlocked) {
+                                stringResource(UiR.string.vault_title)
+                            } else {
+                                stringResource(UiR.string.history_title)
+                            },
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = stringResource(UiR.string.history_subtitle),
+                            text = if (uiState.isVaultMode && uiState.isVaultUnlocked) {
+                                stringResource(UiR.string.vault_subtitle)
+                            } else {
+                                stringResource(UiR.string.history_subtitle)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    if (uiState.completedItems.isNotEmpty()) {
-                        IconButton(onClick = onClearAll) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteSweep,
-                                contentDescription = stringResource(UiR.string.history_clear_all),
-                                tint = MaterialTheme.colorScheme.error
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val vaultActive = uiState.isVaultMode && uiState.isVaultUnlocked
+                        FilterChip(
+                            selected = vaultActive,
+                            onClick = onToggleVaultMode,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (vaultActive) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(UiR.string.vault_chip_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (vaultActive) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            shape = ChipShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
+                        )
+                        if (!vaultActive && uiState.completedItems.isNotEmpty()) {
+                            IconButton(onClick = onClearAll) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = stringResource(UiR.string.history_clear_all),
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
@@ -400,6 +571,34 @@ fun HistoryScreenContent(
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+            } else if (uiState.isVaultMode && uiState.isVaultUnlocked) {
+                if (uiState.vaultItems.isEmpty()) {
+                    EmptyState(
+                        icon = Icons.Rounded.Lock,
+                        title = stringResource(UiR.string.vault_empty_title),
+                        description = stringResource(UiR.string.vault_empty_description),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(
+                            items = uiState.vaultItems,
+                            key = { "vault_${it.id}" }
+                        ) { item ->
+                            HistoryRow(
+                                task = item,
+                                onOpen = { onOpenMedia(item) },
+                                onShare = { onShareMedia(item) },
+                                onDelete = { onDeleteMedia(item) },
+                                onToggleVault = { onRestoreFromVault(item) },
+                                isVaultItem = true
+                            )
+                        }
+                    }
                 }
             } else if (uiState.completedItems.isEmpty()) {
                 EmptyState(
@@ -700,7 +899,8 @@ fun HistoryScreenContent(
                         PlatformId.FACEBOOK to "Facebook",
                         PlatformId.TWITTER to "X",
                         PlatformId.PINTEREST to "Pinterest",
-                        PlatformId.REDDIT to "Reddit"
+                        PlatformId.REDDIT to "Reddit",
+                        PlatformId.SOUNDCLOUD to "SoundCloud"
                     )
 
                     platforms.forEach { (platform, label) ->
@@ -781,6 +981,7 @@ fun HistoryScreenContent(
                                         onSplitStatus = { clipSec -> onSplitStatus(item, clipSec) },
                                         onTrimVideo = { trimTargetTask = item },
                                         onEditAudioTags = { editTagsTargetTask = item },
+                                        onToggleVault = { onMoveToVault(item) },
                                         showVideoTools = isLocalVideo,
                                         showAudioTagTool = isEditableAudio,
                                         isSelectionMode = uiState.isSelectionMode,
@@ -811,6 +1012,7 @@ fun HistoryScreenContent(
                                     onSplitStatus = { clipSec -> onSplitStatus(item, clipSec) },
                                     onTrimVideo = { trimTargetTask = item },
                                     onEditAudioTags = { editTagsTargetTask = item },
+                                    onToggleVault = { onMoveToVault(item) },
                                     showVideoTools = isLocalVideo,
                                     showAudioTagTool = isEditableAudio,
                                     isSelectionMode = uiState.isSelectionMode,

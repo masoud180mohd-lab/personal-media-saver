@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bedtime
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Lock
@@ -66,6 +68,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.SkipNext
@@ -130,6 +133,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.mediasaver.core.model.AudioEqPreset
 import com.mediasaver.core.model.PlaybackState
 import com.mediasaver.core.model.SUPPORTED_PLAYBACK_SPEEDS
 import com.mediasaver.core.model.StreamInfo
@@ -356,7 +360,11 @@ fun FullAudioPlayerSheet(
     onCancelSleepTimer: (() -> Unit)? = null,
     onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null,
     onLoadLocalSubtitle: (() -> Unit)? = null,
-    onExportActiveSubtitle: (() -> Unit)? = null
+    onExportActiveSubtitle: (() -> Unit)? = null,
+    onCycleAbLoop: (() -> Unit)? = null,
+    onClearAbLoop: (() -> Unit)? = null,
+    onSelectEqPreset: ((AudioEqPreset) -> Unit)? = null,
+    onPlayFromQueue: ((String) -> Unit)? = null
 ) {
     if (state.currentItem == null) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -379,7 +387,11 @@ fun FullAudioPlayerSheet(
             onDownloadCurrent = onDownloadCurrent,
             onSetSleepTimerMinutes = onSetSleepTimerMinutes,
             onSetSleepAtEndOfMedia = onSetSleepAtEndOfMedia,
-            onCancelSleepTimer = onCancelSleepTimer
+            onCancelSleepTimer = onCancelSleepTimer,
+            onCycleAbLoop = onCycleAbLoop,
+            onClearAbLoop = onClearAbLoop,
+            onSelectEqPreset = onSelectEqPreset,
+            onPlayFromQueue = onPlayFromQueue
         )
     }
 }
@@ -402,11 +414,17 @@ fun FullAudioPlayerContent(
     onCancelSleepTimer: (() -> Unit)? = null,
     onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null,
     onLoadLocalSubtitle: (() -> Unit)? = null,
-    onExportActiveSubtitle: (() -> Unit)? = null
+    onExportActiveSubtitle: (() -> Unit)? = null,
+    onCycleAbLoop: (() -> Unit)? = null,
+    onClearAbLoop: (() -> Unit)? = null,
+    onSelectEqPreset: ((AudioEqPreset) -> Unit)? = null,
+    onPlayFromQueue: ((String) -> Unit)? = null
 ) {
     val item = state.currentItem ?: return
     val isStream = state.isRemoteStream
     var showSleepDialog by remember { mutableStateOf(false) }
+    var showEqDialog by remember { mutableStateOf(false) }
+    var showQueueDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -587,6 +605,111 @@ fun FullAudioPlayerContent(
             onSelectSpeed = onSelectSpeed
         )
 
+        if (onCycleAbLoop != null || onSelectEqPreset != null || (onPlayFromQueue != null && state.queue.size > 1)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onCycleAbLoop != null) {
+                    val loopLabel = formatAbLoopChipLabel(
+                        loopStartMs = state.loopStartMs,
+                        loopEndMs = state.loopEndMs
+                    )
+                    val loopActive = state.loopStartMs != null
+                    FilledTonalButton(
+                        onClick = onCycleAbLoop,
+                        modifier = Modifier.heightIn(min = 44.dp),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (loopActive) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (loopActive) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Repeat,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = loopLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (onSelectEqPreset != null) {
+                    val eqHighlighted = state.eqPreset != AudioEqPreset.FLAT
+                    FilledTonalButton(
+                        onClick = { showEqDialog = true },
+                        modifier = Modifier.heightIn(min = 44.dp),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (eqHighlighted) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (eqHighlighted) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = eqPresetShortLabel(state.eqPreset),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (onPlayFromQueue != null && state.queue.size > 1) {
+                    FilledTonalButton(
+                        onClick = { showQueueDialog = true },
+                        modifier = Modifier.heightIn(min = 44.dp),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(UiR.string.player_queue_count, state.queue.size),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
         if (onSetSleepTimerMinutes != null || (onDownloadCurrent != null && isStream)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -695,6 +818,28 @@ fun FullAudioPlayerContent(
             }
         )
     }
+
+    if (showEqDialog && onSelectEqPreset != null) {
+        EqualizerPickerDialog(
+            selectedPreset = state.eqPreset,
+            onDismiss = { showEqDialog = false },
+            onSelectPreset = { preset ->
+                onSelectEqPreset(preset)
+                showEqDialog = false
+            }
+        )
+    }
+
+    if (showQueueDialog && onPlayFromQueue != null) {
+        PlaybackQueueDialog(
+            state = state,
+            onDismiss = { showQueueDialog = false },
+            onSelectItem = { downloadId ->
+                showQueueDialog = false
+                onPlayFromQueue(downloadId)
+            }
+        )
+    }
 }
 
 @Composable
@@ -718,7 +863,11 @@ fun InAppVideoPlayerDialog(
     onCancelSleepTimer: (() -> Unit)? = null,
     onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null,
     onLoadLocalSubtitle: (() -> Unit)? = null,
-    onExportActiveSubtitle: (() -> Unit)? = null
+    onExportActiveSubtitle: (() -> Unit)? = null,
+    onCycleAbLoop: (() -> Unit)? = null,
+    onClearAbLoop: (() -> Unit)? = null,
+    onSelectEqPreset: ((AudioEqPreset) -> Unit)? = null,
+    onPlayFromQueue: ((String) -> Unit)? = null
 ) {
     val item = state.currentItem ?: return
     val isStream = state.isRemoteStream
@@ -741,6 +890,8 @@ fun InAppVideoPlayerDialog(
     var showQualityDialog by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
+    var showEqDialog by remember { mutableStateOf(false) }
+    var showQueueDialog by remember { mutableStateOf(false) }
     var gestureHud by remember { mutableStateOf<GestureHudState?>(null) }
     var gestureHudTick by remember { mutableIntStateOf(0) }
     var surfaceWidthPx by remember { mutableIntStateOf(0) }
@@ -769,9 +920,12 @@ fun InAppVideoPlayerDialog(
         isLocked,
         showQualityDialog,
         showSleepDialog,
-        showSubtitleDialog
+        showSubtitleDialog,
+        showEqDialog,
+        showQueueDialog
     ) {
-        if (!isLocked && showControls && !showQualityDialog && !showSleepDialog && !showSubtitleDialog &&
+        if (!isLocked && showControls && !showQualityDialog && !showSleepDialog &&
+            !showSubtitleDialog && !showEqDialog && !showQueueDialog &&
             state.isPlaying && !state.isBuffering && state.errorMessage == null
         ) {
             delay(3_500L)
@@ -1160,9 +1314,11 @@ fun InAppVideoPlayerDialog(
                                 )
                             }
 
-                            // Pro action strip (Download, Background Audio, PiP, CC, Sleep Timer)
+                            // Pro action strip (Download, Background Audio, PiP, CC, A-B Loop, EQ, Queue, Sleep Timer)
                             if (onDownloadCurrent != null || onSwitchToBackgroundAudio != null ||
                                 onEnterPip != null || onSetSleepTimerMinutes != null ||
+                                onCycleAbLoop != null || onSelectEqPreset != null ||
+                                (onPlayFromQueue != null && state.queue.size > 1) ||
                                 (onSelectSubtitle != null && state.availableSubtitles.isNotEmpty())
                             ) {
                                 Row(
@@ -1210,6 +1366,42 @@ fun InAppVideoPlayerDialog(
                                             label = stringResource(UiR.string.player_pip),
                                             highlighted = false,
                                             onClick = onEnterPip
+                                        )
+                                    }
+                                    if (onCycleAbLoop != null) {
+                                        HudActionChip(
+                                            icon = Icons.Rounded.Repeat,
+                                            label = formatAbLoopChipLabel(
+                                                loopStartMs = state.loopStartMs,
+                                                loopEndMs = state.loopEndMs
+                                            ),
+                                            highlighted = state.loopStartMs != null,
+                                            onClick = {
+                                                bumpControlsTimer()
+                                                onCycleAbLoop()
+                                            }
+                                        )
+                                    }
+                                    if (onSelectEqPreset != null) {
+                                        HudActionChip(
+                                            icon = Icons.Rounded.GraphicEq,
+                                            label = eqPresetShortLabel(state.eqPreset),
+                                            highlighted = state.eqPreset != AudioEqPreset.FLAT,
+                                            onClick = {
+                                                bumpControlsTimer()
+                                                showEqDialog = true
+                                            }
+                                        )
+                                    }
+                                    if (onPlayFromQueue != null && state.queue.size > 1) {
+                                        HudActionChip(
+                                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                            label = stringResource(UiR.string.player_queue_count, state.queue.size),
+                                            highlighted = false,
+                                            onClick = {
+                                                bumpControlsTimer()
+                                                showQueueDialog = true
+                                            }
                                         )
                                     }
                                     if (onSetSleepTimerMinutes != null) {
@@ -1480,7 +1672,219 @@ fun InAppVideoPlayerDialog(
                 }
             )
         }
+
+        if (showEqDialog && onSelectEqPreset != null) {
+            EqualizerPickerDialog(
+                selectedPreset = state.eqPreset,
+                onDismiss = { showEqDialog = false },
+                onSelectPreset = { preset ->
+                    onSelectEqPreset(preset)
+                    showEqDialog = false
+                }
+            )
+        }
+
+        if (showQueueDialog && onPlayFromQueue != null) {
+            PlaybackQueueDialog(
+                state = state,
+                onDismiss = { showQueueDialog = false },
+                onSelectItem = { downloadId ->
+                    showQueueDialog = false
+                    onPlayFromQueue(downloadId)
+                }
+            )
+        }
     }
+}
+
+@Composable
+private fun formatAbLoopChipLabel(loopStartMs: Long?, loopEndMs: Long?): String = when {
+    loopStartMs != null && loopEndMs != null ->
+        "${formatPlaybackTime(loopStartMs)}→${formatPlaybackTime(loopEndMs)}"
+    loopStartMs != null ->
+        stringResource(UiR.string.player_ab_loop_a_set, formatPlaybackTime(loopStartMs))
+    else ->
+        stringResource(UiR.string.player_ab_loop)
+}
+
+@Composable
+private fun eqPresetShortLabel(preset: AudioEqPreset): String = when (preset) {
+    AudioEqPreset.FLAT -> stringResource(UiR.string.player_eq)
+    AudioEqPreset.VOICE_CLARITY -> stringResource(UiR.string.player_eq_voice)
+    AudioEqPreset.BASS_BOOST -> stringResource(UiR.string.player_eq_bass)
+}
+
+@Composable
+private fun EqualizerPickerDialog(
+    selectedPreset: AudioEqPreset,
+    onDismiss: () -> Unit,
+    onSelectPreset: (AudioEqPreset) -> Unit
+) {
+    val options = listOf(
+        Triple(AudioEqPreset.FLAT, UiR.string.player_eq_flat, UiR.string.player_eq_flat_desc),
+        Triple(AudioEqPreset.VOICE_CLARITY, UiR.string.player_eq_voice, UiR.string.player_eq_voice_desc),
+        Triple(AudioEqPreset.BASS_BOOST, UiR.string.player_eq_bass, UiR.string.player_eq_bass_desc)
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = CardShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        title = {
+            Text(
+                text = stringResource(UiR.string.player_eq_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                options.forEach { (preset, labelRes, descRes) ->
+                    val isSelected = selectedPreset == preset
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ThumbShape)
+                            .clickable { onSelectPreset(preset) }
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(labelRes),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                            Text(
+                                text = stringResource(descRes),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(UiR.string.common_close))
+            }
+        }
+    )
+}
+
+@Composable
+private fun PlaybackQueueDialog(
+    state: PlaybackState,
+    onDismiss: () -> Unit,
+    onSelectItem: (String) -> Unit
+) {
+    val activeId = state.currentItem?.id
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = CardShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        title = {
+            Text(
+                text = stringResource(UiR.string.player_queue_title, state.queue.size),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                state.queue.forEachIndexed { index, entry ->
+                    val isCurrent = entry.id == activeId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ThumbShape)
+                            .background(
+                                if (isCurrent) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    Color.Transparent
+                                }
+                            )
+                            .clickable { onSelectItem(entry.id) }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "${index + 1}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.width(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = entry.title?.takeIf { it.isNotBlank() }
+                                    ?: stringResource(UiR.string.player_video_title_fallback),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isCurrent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val detail = listOfNotNull(
+                                entry.artist?.takeIf { it.isNotBlank() },
+                                entry.durationSeconds?.takeIf { it > 0 }?.let { formatPlaybackTime(it * 1000L) }
+                            ).joinToString(" • ")
+                            if (detail.isNotEmpty()) {
+                                Text(
+                                    text = detail,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (isCurrent) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(UiR.string.common_close))
+            }
+        }
+    )
 }
 
 @Composable

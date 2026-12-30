@@ -91,5 +91,8 @@ data class DownloadEntity(
     val durationSeconds: Int? = null,
 
     @ColumnInfo(name = "isFavorite", defaultValue = "0")
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+
+    @ColumnInfo(name = "isPrivate", defaultValue = "0")
+    val isPrivate: Boolean = false
 )

@@ -596,6 +596,7 @@ fun HomeScreenContent(
                                 PlatformId.TWITTER -> "X"
                                 PlatformId.PINTEREST -> "Pinterest"
                                 PlatformId.REDDIT -> "Reddit"
+                                PlatformId.SOUNDCLOUD -> "SoundCloud"
                                 PlatformId.UNKNOWN -> "Downloads"
                             }
                             PlaylistSelectionCard(

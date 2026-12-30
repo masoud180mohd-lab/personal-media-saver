@@ -60,7 +60,7 @@ class DownloadRepositoryImpl private constructor(
     }
 
     override fun getCompletedDownloads(): Flow<List<DownloadTask>> {
-        return downloadDao.observeAll().map { entities ->
+        return downloadDao.observePublicDownloads().map { entities ->
             entities.filter { it.status == DownloadStatus.COMPLETED.name }
                 .map { it.toDomain() }
         }
@@ -168,7 +168,8 @@ class DownloadRepositoryImpl private constructor(
             album = meta.album,
             trackNumber = meta.trackNumber,
             totalTracks = meta.totalTracks,
-            isFavorite = isFavorite
+            isFavorite = isFavorite,
+            isPrivate = isPrivate
         )
     }
 }

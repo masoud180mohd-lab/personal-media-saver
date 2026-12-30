@@ -12,6 +12,7 @@ enum class PlatformId {
     TWITTER,
     PINTEREST,
     REDDIT,
+    SOUNDCLOUD,
     UNKNOWN;
 
     companion object {

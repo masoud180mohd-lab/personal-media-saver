@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Optional on-device biometric / device credential gate for App Lock & Private Vault -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
     <!-- Foreground service for background download and playback resilience -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -88,6 +91,16 @@
             android:name="com.mediasaver.feature.history.player.AudioPlaybackService"
             android:foregroundServiceType="mediaPlayback"
             android:exported="false" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
     </application>
 

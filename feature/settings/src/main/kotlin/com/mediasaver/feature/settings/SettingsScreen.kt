@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
@@ -102,6 +103,7 @@ private const val MAX_IMPORT_BACKUP_BYTES = 4 * 1024 * 1024
 @Composable
 fun SettingsScreen(
     modifier: Modifier = Modifier,
+    onRequestAppLockToggle: ((targetEnabled: Boolean, onVerified: (Boolean, String?) -> Unit) -> Unit)? = null,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -199,6 +201,20 @@ fun SettingsScreen(
         },
         onRunPlatformHealthCheck = { viewModel.runPlatformHealthCheck() },
         onDismissHealthReports = { viewModel.clearHealthReports() },
+        onUpdateAppLockEnabled = { targetEnabled ->
+            val gate = onRequestAppLockToggle
+            if (gate != null) {
+                gate(targetEnabled) { verified, errorMsg ->
+                    if (verified) {
+                        viewModel.updateAppLockEnabled(targetEnabled)
+                    } else if (!errorMsg.isNullOrBlank()) {
+                        viewModel.notifyMessage(errorMsg)
+                    }
+                }
+            } else {
+                viewModel.updateAppLockEnabled(targetEnabled)
+            }
+        },
         onResetToDefaults = { viewModel.resetToDefaults() },
     )
 }
@@ -221,6 +237,7 @@ fun SettingsScreenContent(
     onImportBackup: () -> Unit = {},
     onRunPlatformHealthCheck: () -> Unit = {},
     onDismissHealthReports: () -> Unit = {},
+    onUpdateAppLockEnabled: (Boolean) -> Unit = {},
     onResetToDefaults: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -562,6 +579,21 @@ fun SettingsScreenContent(
                     )
 
                     SettingsRow(
+                        icon = Icons.Rounded.Lock,
+                        title = stringResource(UiR.string.settings_app_lock_title),
+                        subtitle = stringResource(UiR.string.settings_app_lock_subtitle),
+                        trailingContent = {
+                            Switch(
+                                checked = uiState.settings.appLockEnabled,
+                                onCheckedChange = { enabled ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateAppLockEnabled(enabled)
+                                }
+                            )
+                        }
+                    )
+
+                    SettingsRow(
                         icon = Icons.Rounded.NetworkCheck,
                         title = stringResource(UiR.string.settings_platform_health_title),
                         subtitle = stringResource(UiR.string.settings_platform_health_subtitle),
@@ -688,70 +720,6 @@ fun SettingsScreenContent(
                                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    // Night Download Schedule
-                    val currentWindow = formatNightWindow(
-                        uiState.settings.nightStartHour,
-                        uiState.settings.nightEndHour
-                    )
-                    SettingsRow(
-                        icon = Icons.Rounded.Bedtime,
-                        title = stringResource(UiR.string.settings_night_schedule_title),
-                        subtitle = stringResource(UiR.string.settings_night_schedule_subtitle, currentWindow),
-                        trailingContent = {
-                            Switch(
-                                checked = uiState.settings.nightScheduleEnabled,
-                                onCheckedChange = { enabled ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onUpdateNightSchedule(
-                                        enabled,
-                                        uiState.settings.nightStartHour,
-                                        uiState.settings.nightEndHour
-                                    )
-                                }
-                            )
-                        }
-                    )
-
-                    if (uiState.settings.nightScheduleEnabled) {
-                        val schedulePresets = listOf(
-                            Triple(0, 6, "00:00–06:00"),
-                            Triple(23, 5, "23:00–05:00"),
-                            Triple(1, 6, "01:00–06:00")
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            schedulePresets.forEach { (startHour, endHour, label) ->
-                                val isSelected = uiState.settings.nightStartHour == startHour &&
-                                    uiState.settings.nightEndHour == endHour
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onUpdateNightSchedule(true, startHour, endHour)
-                                    },
-                                    label = {
-                                        Text(
-                                            text = label,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    shape = ChipShape,
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                )
-                            }
                         }
                     }
                 }

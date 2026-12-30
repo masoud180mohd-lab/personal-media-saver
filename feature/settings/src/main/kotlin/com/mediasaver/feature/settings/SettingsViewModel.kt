@@ -141,6 +141,21 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun updateAppLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                updateSettingsUseCase.updateAppLockEnabled(enabled)
+                _userMessage.value = if (enabled) "App Lock enabled" else "App Lock disabled"
+            } catch (e: Exception) {
+                _userMessage.value = "Failed to update App Lock: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    fun notifyMessage(message: String) {
+        _userMessage.value = message
+    }
+
     fun refreshStorageOverview() {
         viewModelScope.launch {
             try {

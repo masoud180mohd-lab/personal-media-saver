@@ -40,6 +40,9 @@ class SettingsViewModelTest {
                 nightEndHour = endHour.mod(24)
             )
         }
+        override suspend fun updateAppLockEnabled(enabled: Boolean) {
+            stateFlow.value = stateFlow.value.copy(appLockEnabled = enabled)
+        }
         override suspend fun resetToDefaults() {
             stateFlow.value = AppSettings()
         }
@@ -110,5 +113,19 @@ class SettingsViewModelTest {
         assertEquals(false, reset.nightScheduleEnabled)
         assertEquals(0, reset.nightStartHour)
         assertEquals(6, reset.nightEndHour)
+    }
+
+    @Test
+    fun `updateAppLockEnabled persists lock state and resets cleanly`() = runBlocking {
+        val stateFlow = MutableStateFlow(AppSettings())
+        val repo = fakeRepo(stateFlow)
+        val updateUseCase = UpdateSettingsUseCase(repo)
+        val getUseCase = GetSettingsUseCase(repo)
+
+        updateUseCase.updateAppLockEnabled(true)
+        assertEquals(true, getUseCase().first().appLockEnabled)
+
+        updateUseCase.updateAppLockEnabled(false)
+        assertEquals(false, getUseCase().first().appLockEnabled)
     }
 }

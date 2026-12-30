@@ -60,6 +60,10 @@ object PlatformDetector {
         "redd.it"
     )
 
+    private val SOUNDCLOUD_HOSTS = setOf(
+        "soundcloud.com"
+    )
+
     /**
      * Identifies the platform from an input URL string.
      *
@@ -112,6 +116,10 @@ object PlatformDetector {
 
         if (REDDIT_HOSTS.any { normalizedHost == it || normalizedHost.endsWith(".$it") }) {
             return PlatformId.REDDIT
+        }
+
+        if (SOUNDCLOUD_HOSTS.any { normalizedHost == it || normalizedHost.endsWith(".$it") }) {
+            return PlatformId.SOUNDCLOUD
         }
 
         return PlatformId.UNKNOWN

@@ -86,6 +86,8 @@ fun MediaSaverApp(
     playbackController: InAppPlaybackController? = null,
     isInPipMode: Boolean = false,
     onEnterPip: ((Float) -> Unit)? = null,
+    onRequestBiometricAuth: ((title: String, subtitle: String, onResult: (Boolean, String?) -> Unit) -> Unit)? = null,
+    onVaultVisibleChanged: ((Boolean) -> Unit)? = null,
     onSharedUrlConsumed: () -> Unit = {},
     navController: NavHostController = rememberNavController()
 ) {
@@ -406,6 +408,9 @@ fun MediaSaverApp(
             }
 
             composable(Screen.History.route) {
+                val vaultTitle = stringResource(UiR.string.vault_auth_title)
+                val vaultSubtitle = stringResource(UiR.string.vault_auth_subtitle)
+                val vaultUnavailable = stringResource(UiR.string.app_lock_no_credential)
                 HistoryScreen(
                     onPlayInApp = playbackController?.let { controller ->
                         { task, queue, isVideo ->
@@ -414,7 +419,20 @@ fun MediaSaverApp(
                                 showFullAudioPlayer = true
                             }
                         }
-                    }
+                    },
+                    onRequestVaultAuth = onRequestBiometricAuth?.let { auth ->
+                        { callback ->
+                            auth(vaultTitle, vaultSubtitle) { ok, err ->
+                                if (!ok && err == null) {
+                                    Toast.makeText(context, vaultUnavailable, Toast.LENGTH_SHORT).show()
+                                } else if (!ok && !err.isNullOrBlank()) {
+                                    Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                }
+                                callback(ok)
+                            }
+                        }
+                    },
+                    onVaultVisibleChanged = onVaultVisibleChanged
                 )
             }
 
@@ -423,7 +441,20 @@ fun MediaSaverApp(
             }
 
             composable(Screen.Settings.route) {
-                SettingsScreen()
+                val lockTitle = stringResource(UiR.string.app_lock_prompt_title)
+                val lockEnableSub = stringResource(UiR.string.app_lock_prompt_enable_subtitle)
+                val lockDisableSub = stringResource(UiR.string.app_lock_prompt_disable_subtitle)
+                SettingsScreen(
+                    onRequestAppLockToggle = onRequestBiometricAuth?.let { auth ->
+                        { targetEnabled, onVerified ->
+                            auth(
+                                lockTitle,
+                                if (targetEnabled) lockEnableSub else lockDisableSub,
+                                onVerified
+                            )
+                        }
+                    }
+                )
             }
         }
     }
@@ -453,6 +484,18 @@ fun MediaSaverApp(
             },
             onCancelSleepTimer = playbackController?.let { controller ->
                 { controller.cancelSleepTimer() }
+            },
+            onCycleAbLoop = playbackController?.let { controller ->
+                { controller.cycleAbLoop() }
+            },
+            onClearAbLoop = playbackController?.let { controller ->
+                { controller.clearAbLoop() }
+            },
+            onSelectEqPreset = playbackController?.let { controller ->
+                { preset -> controller.setEqPreset(preset) }
+            },
+            onPlayFromQueue = playbackController?.let { controller ->
+                { downloadId -> controller.playFromQueue(downloadId) }
             }
         )
     }
@@ -511,6 +554,18 @@ fun MediaSaverApp(
                     val ext = activeTrack?.format?.takeIf { it == "srt" || it == "vtt" } ?: "vtt"
                     exportSubtitleLauncher.launch("${baseTitle}_${lang}.$ext")
                 }
+            },
+            onCycleAbLoop = playbackController?.let { controller ->
+                { controller.cycleAbLoop() }
+            },
+            onClearAbLoop = playbackController?.let { controller ->
+                { controller.clearAbLoop() }
+            },
+            onSelectEqPreset = playbackController?.let { controller ->
+                { preset -> controller.setEqPreset(preset) }
+            },
+            onPlayFromQueue = playbackController?.let { controller ->
+                { downloadId -> controller.playFromQueue(downloadId) }
             }
         )
     }

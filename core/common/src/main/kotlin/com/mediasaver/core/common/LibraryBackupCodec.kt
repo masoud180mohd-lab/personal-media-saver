@@ -37,7 +37,8 @@ object LibraryBackupCodec {
         append("    \"languageCode\": ").append(quote(s.languageCode)).append(",\n")
         append("    \"nightScheduleEnabled\": ").append(s.nightScheduleEnabled).append(",\n")
         append("    \"nightStartHour\": ").append(s.nightStartHour.mod(24)).append(",\n")
-        append("    \"nightEndHour\": ").append(s.nightEndHour.mod(24)).append("\n")
+        append("    \"nightEndHour\": ").append(s.nightEndHour.mod(24)).append(",\n")
+        append("    \"appLockEnabled\": ").append(s.appLockEnabled).append("\n")
         append("  },\n")
         append("  \"favoriteKeys\": ")
         appendMediaKeyList(payload.favoriteKeys)
@@ -90,7 +91,8 @@ object LibraryBackupCodec {
                 ?.trim()?.lowercase()?.takeIf { it in ALLOWED_LANGUAGES } ?: "",
             nightScheduleEnabled = settingsObj["nightScheduleEnabled"] as? Boolean ?: false,
             nightStartHour = ((settingsObj["nightStartHour"] as? Number)?.toInt() ?: 0).mod(24),
-            nightEndHour = ((settingsObj["nightEndHour"] as? Number)?.toInt() ?: 6).mod(24)
+            nightEndHour = ((settingsObj["nightEndHour"] as? Number)?.toInt() ?: 6).mod(24),
+            appLockEnabled = settingsObj["appLockEnabled"] as? Boolean ?: false
         )
 
         val favoriteKeys = decodeMediaKeyList(root["favoriteKeys"])

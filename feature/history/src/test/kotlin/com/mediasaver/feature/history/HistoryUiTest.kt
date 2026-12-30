@@ -473,4 +473,86 @@ class HistoryUiTest {
         composeTestRule.onNodeWithText("Cancel").performClick()
         assertTrue(toolCancelled)
     }
+
+    @Test
+    fun `HistoryScreenContent supports Vault toggle and Move to Vault action`() {
+        val publicTask = DownloadTask(
+            id = "pub_1",
+            url = "https://soundcloud.com/a/b",
+            platform = PlatformId.SOUNDCLOUD,
+            mediaId = "b",
+            title = "Public Audio",
+            status = DownloadStatus.COMPLETED,
+            filePath = "content://media/external_primary/audio/media/44",
+            mimeType = "audio/mpeg"
+        )
+        var movedId: String? = null
+        var vaultToggled = false
+
+        composeTestRule.setContent {
+            HistoryScreenContent(
+                uiState = HistoryUiState(completedItems = listOf(publicTask)),
+                snackbarHostState = SnackbarHostState(),
+                onClearAll = {},
+                onOpenMedia = {},
+                onShareMedia = {},
+                onDeleteMedia = {},
+                onConfirmDelete = {},
+                onCancelDelete = {},
+                onConfirmClearAll = {},
+                onCancelClearAll = {},
+                onToggleVaultMode = { vaultToggled = true },
+                onMoveToVault = { movedId = it.id }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Vault").assertIsDisplayed().performClick()
+        assertTrue(vaultToggled)
+
+        composeTestRule.onNodeWithContentDescription("Options").performClick()
+        composeTestRule.onNodeWithText("Move to Vault").assertIsDisplayed().performClick()
+        assertEquals("pub_1", movedId)
+    }
+
+    @Test
+    fun `HistoryScreenContent displays Vault items and triggers Restore to Gallery`() {
+        val vaultTask = DownloadTask(
+            id = "v_1",
+            url = "https://soundcloud.com/a/b",
+            platform = PlatformId.SOUNDCLOUD,
+            mediaId = "b",
+            title = "Secret Vault Clip",
+            status = DownloadStatus.COMPLETED,
+            filePath = "/data/user/0/com.mediasaver/files/vault/v_1.mp4",
+            mimeType = "video/mp4",
+            isPrivate = true
+        )
+        var restoredId: String? = null
+
+        composeTestRule.setContent {
+            HistoryScreenContent(
+                uiState = HistoryUiState(
+                    vaultItems = listOf(vaultTask),
+                    isVaultMode = true,
+                    isVaultUnlocked = true
+                ),
+                snackbarHostState = SnackbarHostState(),
+                onClearAll = {},
+                onOpenMedia = {},
+                onShareMedia = {},
+                onDeleteMedia = {},
+                onConfirmDelete = {},
+                onCancelDelete = {},
+                onConfirmClearAll = {},
+                onCancelClearAll = {},
+                onRestoreFromVault = { restoredId = it.id }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Private Vault").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Secret Vault Clip").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Options").performClick()
+        composeTestRule.onNodeWithText("Restore to Gallery").assertIsDisplayed().performClick()
+        assertEquals("v_1", restoredId)
+    }
 }

@@ -30,7 +30,8 @@ data class DownloadTask(
     val album: String? = null,
     val trackNumber: Int? = null,
     val totalTracks: Int? = null,
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val isPrivate: Boolean = false
 ) {
     val progressFraction: Float
         get() = if (totalBytes != null && totalBytes > 0) {

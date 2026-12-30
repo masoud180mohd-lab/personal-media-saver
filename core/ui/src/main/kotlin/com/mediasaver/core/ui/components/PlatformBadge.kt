@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OndemandVideo
@@ -37,6 +38,7 @@ import com.mediasaver.core.ui.theme.PlatformFacebook
 import com.mediasaver.core.ui.theme.PlatformInstagram
 import com.mediasaver.core.ui.theme.PlatformPinterest
 import com.mediasaver.core.ui.theme.PlatformReddit
+import com.mediasaver.core.ui.theme.PlatformSoundCloud
 import com.mediasaver.core.ui.theme.PlatformTikTok
 import com.mediasaver.core.ui.theme.PlatformTwitter
 import com.mediasaver.core.ui.theme.PlatformUnknown
@@ -52,6 +54,7 @@ fun PlatformId.getBrandColor(): Color = when (this) {
     PlatformId.TWITTER -> PlatformTwitter
     PlatformId.PINTEREST -> PlatformPinterest
     PlatformId.REDDIT -> PlatformReddit
+    PlatformId.SOUNDCLOUD -> PlatformSoundCloud
     PlatformId.UNKNOWN -> PlatformUnknown
 }
 
@@ -64,6 +67,7 @@ fun PlatformId.getIcon(): ImageVector = when (this) {
     PlatformId.TWITTER -> Icons.Rounded.Tag
     PlatformId.PINTEREST -> Icons.Rounded.PushPin
     PlatformId.REDDIT -> Icons.Rounded.Forum
+    PlatformId.SOUNDCLOUD -> Icons.Rounded.GraphicEq
     PlatformId.UNKNOWN -> Icons.Rounded.Link
 }
 
@@ -76,6 +80,7 @@ fun PlatformId.getDisplayName(): String = when (this) {
     PlatformId.TWITTER -> "X (Twitter)"
     PlatformId.PINTEREST -> "Pinterest"
     PlatformId.REDDIT -> "Reddit"
+    PlatformId.SOUNDCLOUD -> "SoundCloud"
     PlatformId.UNKNOWN -> "Generic"
 }
 

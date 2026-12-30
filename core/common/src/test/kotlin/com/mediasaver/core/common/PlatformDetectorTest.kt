@@ -110,6 +110,14 @@ class PlatformDetectorTest {
     }
 
     @Test
+    fun `detects SoundCloud standard, mobile, and short URLs`() {
+        assertEquals(PlatformId.SOUNDCLOUD, PlatformDetector.detect("https://soundcloud.com/artist/track-name"))
+        assertEquals(PlatformId.SOUNDCLOUD, PlatformDetector.detect("https://m.soundcloud.com/artist/track-name"))
+        assertEquals(PlatformId.SOUNDCLOUD, PlatformDetector.detect("https://on.soundcloud.com/AbCd123"))
+        assertEquals(PlatformId.UNKNOWN, PlatformDetector.detect("https://soundcloud.com.evil.test/artist/track"))
+    }
+
+    @Test
     fun `detects WhatsApp local URI scheme`() {
         val url = "whatsapp://status/media_item"
         assertEquals(PlatformId.WHATSAPP, PlatformDetector.detect(url))
@@ -134,6 +142,7 @@ class PlatformDetectorTest {
         assertTrue(PlatformDetector.isSupported("https://x.com/user/status/123"))
         assertTrue(PlatformDetector.isSupported("https://www.pinterest.com/pin/123/"))
         assertTrue(PlatformDetector.isSupported("https://www.reddit.com/comments/ab12/"))
+        assertTrue(PlatformDetector.isSupported("https://soundcloud.com/artist/track"))
         assertFalse(PlatformDetector.isSupported("https://vimeo.com/12345"))
     }
 }

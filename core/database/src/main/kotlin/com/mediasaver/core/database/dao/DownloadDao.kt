@@ -38,6 +38,12 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<DownloadEntity>>
 
+    @Query("SELECT * FROM downloads WHERE isPrivate = 0 ORDER BY createdAt DESC")
+    fun observePublicDownloads(): Flow<List<DownloadEntity>>
+
+    @Query("SELECT * FROM downloads WHERE isPrivate = 1 AND status = 'COMPLETED' ORDER BY updatedAt DESC")
+    fun observeVaultDownloads(): Flow<List<DownloadEntity>>
+
     @Query("UPDATE downloads SET status = :status, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateStatus(id: String, status: String, updatedAt: Long = System.currentTimeMillis())
 
@@ -119,7 +125,7 @@ interface DownloadDao {
     @Delete
     suspend fun delete(download: DownloadEntity)
 
-    @Query("DELETE FROM downloads WHERE status = 'COMPLETED' OR status = 'FAILED' OR status = 'CANCELLED'")
+    @Query("DELETE FROM downloads WHERE isPrivate = 0 AND (status = 'COMPLETED' OR status = 'FAILED' OR status = 'CANCELLED')")
     suspend fun clearHistory()
 
     @Query("DELETE FROM downloads")
@@ -139,6 +145,22 @@ interface DownloadDao {
 
     @Query("UPDATE downloads SET isFavorite = :isFavorite, updatedAt = :updatedAt WHERE id = :id")
     suspend fun setFavorite(id: String, isFavorite: Boolean, updatedAt: Long = System.currentTimeMillis())
+
+    @Query(
+        """
+        UPDATE downloads
+        SET isPrivate = :isPrivate,
+            filePath = :filePath,
+            updatedAt = :updatedAt
+        WHERE id = :id
+        """
+    )
+    suspend fun updatePrivacy(
+        id: String,
+        isPrivate: Boolean,
+        filePath: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
 
     @Query(
         """

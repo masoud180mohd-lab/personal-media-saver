@@ -28,7 +28,7 @@ import com.mediasaver.core.database.entity.WhatsAppStatusEntity
         UserPlaylistEntity::class,
         PlaylistEntryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -86,6 +86,18 @@ abstract class MediaSaverDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_playlist_entries_downloadId` ON `playlist_entries` (`downloadId`)"
+                )
+            }
+        }
+
+        /**
+         * Safe non-destructive migration from v2 to v3:
+         * adds `isPrivate` on `downloads` to isolate Private Vault media from regular history.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE downloads ADD COLUMN isPrivate INTEGER NOT NULL DEFAULT 0"
                 )
             }
         }

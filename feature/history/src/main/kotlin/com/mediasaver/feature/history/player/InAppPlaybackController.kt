@@ -38,6 +38,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.mediasaver.core.common.WebVttSrtParser
+import com.mediasaver.core.model.AudioEqPreset
 import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.PlatformId
 import com.mediasaver.core.model.PlaybackState
@@ -83,7 +84,12 @@ class InAppPlaybackController @Inject constructor(
     private val okHttpClient: OkHttpClient
 ) {
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
-    private val _state = MutableStateFlow(PlaybackState(playbackSpeed = positionStore.getPlaybackSpeed()))
+    private val _state = MutableStateFlow(
+        PlaybackState(
+            playbackSpeed = positionStore.getPlaybackSpeed(),
+            eqPreset = positionStore.getEqPreset()
+        )
+    )
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
     private val _videoAspectRatio = MutableStateFlow(16f / 9f)
@@ -93,6 +99,7 @@ class InAppPlaybackController @Inject constructor(
     val coverArt: StateFlow<Bitmap?> = _coverArt.asStateFlow()
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val audioEffectsController = AudioEffectsController()
     private var exoPlayer: ExoPlayer? = null
     private var activeCompanionAudioUrl: String? = null
     private var activeIsRemote: Boolean = false
@@ -181,7 +188,8 @@ class InAppPlaybackController @Inject constructor(
                     availableStreams = availableStreams,
                     activeStream = activeStream,
                     sleepTimerEndEpochMs = it.sleepTimerEndEpochMs,
-                    sleepAtEndOfMedia = it.sleepAtEndOfMedia
+                    sleepAtEndOfMedia = it.sleepAtEndOfMedia,
+                    eqPreset = it.eqPreset
                 )
             }
             return
@@ -230,7 +238,8 @@ class InAppPlaybackController @Inject constructor(
             activeStream = activeStream,
             sleepTimerEndEpochMs = current.sleepTimerEndEpochMs,
             sleepAtEndOfMedia = current.sleepAtEndOfMedia,
-            availableSubtitles = availableSubtitles
+            availableSubtitles = availableSubtitles,
+            eqPreset = current.eqPreset
         )
 
         if (!isVideo) {
@@ -256,6 +265,11 @@ class InAppPlaybackController @Inject constructor(
                 .build()
 
             player.addListener(object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    if (exoPlayer !== player) return
+                    audioEffectsController.attachAndApply(audioSessionId, _state.value.eqPreset)
+                }
+
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
                     if (exoPlayer !== player) return
                     if (videoSize.width > 0 && videoSize.height > 0) {
@@ -302,6 +316,7 @@ class InAppPlaybackController @Inject constructor(
                                     errorMessage = null
                                 )
                             }
+                            audioEffectsController.attachAndApply(player.audioSessionId, _state.value.eqPreset)
                             updateMediaSessionMetadata(_state.value.currentItem, _coverArt.value)
                             updateMediaSessionState()
                         }
@@ -789,6 +804,36 @@ class InAppPlaybackController @Inject constructor(
         updateMediaSessionState()
     }
 
+    fun setEqPreset(preset: AudioEqPreset) {
+        positionStore.saveEqPreset(preset)
+        _state.update { it.copy(eqPreset = preset) }
+        val sessionId = exoPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+        audioEffectsController.attachAndApply(sessionId, preset)
+    }
+
+    fun cycleAbLoop() {
+        val current = _state.value
+        val pos = currentPlayerPositionMs()
+        val (nextA, nextB) = nextAbLoopState(
+            loopStartMs = current.loopStartMs,
+            loopEndMs = current.loopEndMs,
+            positionMs = pos,
+            durationMs = current.durationMs
+        )
+        _state.update { it.copy(loopStartMs = nextA, loopEndMs = nextB) }
+    }
+
+    fun clearAbLoop() {
+        _state.update { it.copy(loopStartMs = null, loopEndMs = null) }
+    }
+
+    fun playFromQueue(downloadId: String) {
+        val current = _state.value
+        if (current.currentItem?.id == downloadId) return
+        val target = current.queue.firstOrNull { it.id == downloadId } ?: return
+        play(target, current.queue, current.isVideo)
+    }
+
     fun playNext() {
         val current = _state.value
         val activeId = current.currentItem?.id ?: return
@@ -837,7 +882,10 @@ class InAppPlaybackController @Inject constructor(
         activeIsRemote = false
         hasAppliedInitialResume = false
         pendingResumePosMs = 0L
-        _state.value = PlaybackState(playbackSpeed = positionStore.getPlaybackSpeed())
+        _state.value = PlaybackState(
+            playbackSpeed = positionStore.getPlaybackSpeed(),
+            eqPreset = positionStore.getEqPreset()
+        )
         mediaSession.setMetadata(null)
         updateMediaSessionState()
         runCatching { context.stopService(AudioPlaybackService.stopIntent(context)) }
@@ -888,8 +936,17 @@ class InAppPlaybackController @Inject constructor(
             while (isActive) {
                 val player = exoPlayer
                 if (player != null && player.playbackState != Player.STATE_IDLE) {
-                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val rawPos = player.currentPosition.coerceAtLeast(0L)
                     val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                    val snapshot = _state.value
+                    val loopA = snapshot.loopStartMs
+                    val loopB = snapshot.loopEndMs
+                    val pos = if (loopA != null && loopB != null && loopB > loopA && rawPos >= loopB) {
+                        player.seekTo(loopA)
+                        loopA
+                    } else {
+                        rawPos
+                    }
                     _state.update {
                         it.copy(
                             positionMs = pos,
@@ -906,7 +963,7 @@ class InAppPlaybackController @Inject constructor(
                         }
                     }
                 }
-                delay(500L)
+                delay(if (_state.value.hasActiveLoop) LOOP_TICK_INTERVAL_MS else NORMAL_TICK_INTERVAL_MS)
             }
         }
     }
@@ -927,6 +984,7 @@ class InAppPlaybackController @Inject constructor(
 
     private fun releasePlayer() {
         stopProgressTicker()
+        audioEffectsController.release()
         val player = exoPlayer
         exoPlayer = null
         if (player != null) {
@@ -1062,8 +1120,41 @@ class InAppPlaybackController @Inject constructor(
     companion object {
         private const val TAG = "InAppPlayback"
         private const val POSITION_SAVE_INTERVAL_MS = 5_000L
+        private const val NORMAL_TICK_INTERVAL_MS = 500L
+        private const val LOOP_TICK_INTERVAL_MS = 250L
+        private const val MIN_LOOP_SPAN_MS = 500L
         private const val MAX_COVER_ART_PX = 512
         private const val MAX_SUBTITLE_BYTES = 2L * 1024L * 1024L
+
+        internal fun nextAbLoopState(
+            loopStartMs: Long?,
+            loopEndMs: Long?,
+            positionMs: Long,
+            durationMs: Long
+        ): Pair<Long?, Long?> {
+            val safePos = positionMs.coerceAtLeast(0L).let { pos ->
+                if (durationMs > 0L) pos.coerceAtMost(durationMs) else pos
+            }
+            return when {
+                loopStartMs == null -> safePos to null
+                loopEndMs == null -> {
+                    val delta = kotlin.math.abs(safePos - loopStartMs)
+                    if (delta < MIN_LOOP_SPAN_MS) {
+                        val fallbackEnd = if (durationMs > 0L) {
+                            (loopStartMs + 1_000L).coerceAtMost(durationMs)
+                        } else {
+                            loopStartMs + 1_000L
+                        }
+                        if (fallbackEnd > loopStartMs) loopStartMs to fallbackEnd else null to null
+                    } else if (safePos < loopStartMs) {
+                        safePos to loopStartMs
+                    } else {
+                        loopStartMs to safePos
+                    }
+                }
+                else -> null to null
+            }
+        }
 
         internal fun isHttpsUrl(url: String): Boolean = url.startsWith("https://", ignoreCase = true)
 
@@ -1076,6 +1167,7 @@ class InAppPlaybackController @Inject constructor(
                 PlatformId.TWITTER -> "https://x.com"
                 PlatformId.PINTEREST -> "https://www.pinterest.com"
                 PlatformId.REDDIT -> "https://www.reddit.com"
+                PlatformId.SOUNDCLOUD -> "https://soundcloud.com"
                 else -> null
             }
             return buildMap {

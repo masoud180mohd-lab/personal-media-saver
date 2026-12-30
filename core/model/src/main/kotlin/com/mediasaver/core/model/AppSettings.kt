@@ -17,5 +17,6 @@ data class AppSettings(
     val languageCode: String = "",
     val nightScheduleEnabled: Boolean = false,
     val nightStartHour: Int = 0,
-    val nightEndHour: Int = 6
+    val nightEndHour: Int = 6,
+    val appLockEnabled: Boolean = false
 )

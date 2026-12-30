@@ -11,6 +11,7 @@ import android.content.res.Resources
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,6 +20,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,8 +35,11 @@ import com.mediasaver.core.domain.usecase.GetActiveDownloadsUseCase
 import com.mediasaver.core.domain.usecase.GetDownloadHistoryUseCase
 import com.mediasaver.core.domain.usecase.GetSettingsUseCase
 import com.mediasaver.core.model.ThemeMode
+import com.mediasaver.core.ui.R as UiR
 import com.mediasaver.core.ui.theme.MediaSaverTheme
 import com.mediasaver.feature.history.player.InAppPlaybackController
+import com.mediasaver.security.PlatformAppLockAuthenticator
+import com.mediasaver.ui.AppLockOverlay
 import com.mediasaver.ui.MediaSaverApp
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
@@ -63,6 +69,20 @@ class MainActivity : ComponentActivity() {
 
     private val sharedUrlState = mutableStateOf<String?>(null)
     private val isInPipModeState = mutableStateOf(false)
+    private val isVaultVisibleState = mutableStateOf(false)
+    private val isAppUnlockedState = mutableStateOf(false)
+    private val hasCheckedInitialLockState = mutableStateOf(false)
+    private val hasAutoPromptedLockState = mutableStateOf(false)
+    private val lockErrorMessageState = mutableStateOf<String?>(null)
+    private var isAuthPromptActive = false
+    private var pendingLegacyAuthCallback: ((Boolean, String?) -> Unit)? = null
+    private val legacyCredentialLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            isAuthPromptActive = false
+            val callback = pendingLegacyAuthCallback
+            pendingLegacyAuthCallback = null
+            callback?.invoke(result.resultCode == RESULT_OK, null)
+        }
     private val requestNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -80,6 +100,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by getSettingsUseCase().collectAsState(initial = null)
+            val appLockEnabled = settings?.appLockEnabled == true
+
             val systemDark = isSystemInDarkTheme()
             val (isDark, isAmoled) = when (settings?.themeMode) {
                 ThemeMode.LIGHT -> false to false
@@ -110,6 +132,34 @@ class MainActivity : ComponentActivity() {
                 LocalContext provides localizedContext,
                 LocalConfiguration provides localizedConfig
             ) {
+                LaunchedEffect(settings, isAppUnlockedState.value, isInPipModeState.value) {
+                    val currentSettings = settings ?: return@LaunchedEffect
+                    if (!hasCheckedInitialLockState.value) {
+                        hasCheckedInitialLockState.value = true
+                        isAppUnlockedState.value = !currentSettings.appLockEnabled
+                    }
+                    if (!currentSettings.appLockEnabled) {
+                        isAppUnlockedState.value = true
+                        lockErrorMessageState.value = null
+                        hasAutoPromptedLockState.value = false
+                    } else if (!isAppUnlockedState.value &&
+                        !isInPipModeState.value &&
+                        !hasAutoPromptedLockState.value
+                    ) {
+                        hasAutoPromptedLockState.value = true
+                        promptForAppUnlock(localizedContext)
+                    }
+                }
+
+                DisposableEffect(appLockEnabled, isVaultVisibleState.value) {
+                    if (appLockEnabled || isVaultVisibleState.value) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                    onDispose {}
+                }
+
                 MediaSaverTheme(
                     darkTheme = isDark,
                     amoledBlack = isAmoled,
@@ -118,16 +168,35 @@ class MainActivity : ComponentActivity() {
                     Surface(
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        MediaSaverApp(
-                            sharedUrl = sharedUrlState.value,
-                            onSharedUrlConsumed = { sharedUrlState.value = null },
-                            getActiveDownloadsUseCase = getActiveDownloadsUseCase,
-                            getDownloadHistoryUseCase = getDownloadHistoryUseCase,
-                            enqueueDownloadUseCase = enqueueDownloadUseCase,
-                            playbackController = playbackController,
-                            isInPipMode = isInPipModeState.value,
-                            onEnterPip = ::enterVideoPip
-                        )
+                        when {
+                            settings == null -> {
+                                // Keep screen blank until DataStore emits so locked content never flashes.
+                            }
+                            appLockEnabled && !isAppUnlockedState.value && !isInPipModeState.value -> {
+                                AppLockOverlay(
+                                    errorMessage = lockErrorMessageState.value,
+                                    onUnlock = { promptForAppUnlock(localizedContext) }
+                                )
+                            }
+                            else -> {
+                                MediaSaverApp(
+                                    sharedUrl = sharedUrlState.value,
+                                    onSharedUrlConsumed = { sharedUrlState.value = null },
+                                    getActiveDownloadsUseCase = getActiveDownloadsUseCase,
+                                    getDownloadHistoryUseCase = getDownloadHistoryUseCase,
+                                    enqueueDownloadUseCase = enqueueDownloadUseCase,
+                                    playbackController = playbackController,
+                                    isInPipMode = isInPipModeState.value,
+                                    onEnterPip = ::enterVideoPip,
+                                    onRequestBiometricAuth = { title, subtitle, callback ->
+                                        requestAuthentication(localizedContext, title, subtitle, callback)
+                                    },
+                                    onVaultVisibleChanged = { visible ->
+                                        isVaultVisibleState.value = visible
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -163,12 +232,75 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (!isInPictureInPictureMode &&
+            hasCheckedInitialLockState.value &&
+            pendingLegacyAuthCallback == null
+        ) {
+            isAppUnlockedState.value = false
+            hasAutoPromptedLockState.value = false
+        }
         if (::playbackController.isInitialized &&
             playbackController.state.value.isVideo &&
             !isInPictureInPictureMode
         ) {
             playbackController.pause()
         }
+    }
+
+    private fun promptForAppUnlock(localizedContext: Context) {
+        if (isAuthPromptActive) return
+        if (!PlatformAppLockAuthenticator.canAuthenticate(this)) {
+            lockErrorMessageState.value = localizedContext.getString(UiR.string.app_lock_no_credential)
+            return
+        }
+        lockErrorMessageState.value = null
+        requestAuthentication(
+            localizedContext = localizedContext,
+            title = localizedContext.getString(UiR.string.app_lock_prompt_title),
+            subtitle = localizedContext.getString(UiR.string.app_lock_overlay_subtitle)
+        ) { verified, errMsg ->
+            if (verified) {
+                isAppUnlockedState.value = true
+                lockErrorMessageState.value = null
+            } else {
+                lockErrorMessageState.value = errMsg
+            }
+        }
+    }
+
+    private fun requestAuthentication(
+        localizedContext: Context,
+        title: String,
+        subtitle: String,
+        callback: (Boolean, String?) -> Unit
+    ) {
+        if (isAuthPromptActive) {
+            callback(false, null)
+            return
+        }
+        if (!PlatformAppLockAuthenticator.canAuthenticate(this)) {
+            callback(false, localizedContext.getString(UiR.string.app_lock_no_credential))
+            return
+        }
+        isAuthPromptActive = true
+        PlatformAppLockAuthenticator.authenticate(
+            activity = this,
+            title = title,
+            subtitle = subtitle,
+            negativeButtonText = localizedContext.getString(UiR.string.common_cancel),
+            onLaunchLegacyCredential = { intent ->
+                pendingLegacyAuthCallback = callback
+                legacyCredentialLauncher.launch(intent)
+            },
+            onSuccess = {
+                isAuthPromptActive = false
+                callback(true, null)
+            },
+            onError = { message ->
+                isAuthPromptActive = false
+                callback(false, message)
+            }
+        )
     }
 
     override fun onNewIntent(intent: Intent) {

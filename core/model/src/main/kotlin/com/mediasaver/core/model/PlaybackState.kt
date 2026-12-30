@@ -3,6 +3,15 @@ package com.mediasaver.core.model
 import java.util.Locale
 
 /**
+ * Built-in on-device equalizer presets applied to the active ExoPlayer audio session.
+ */
+enum class AudioEqPreset {
+    FLAT,
+    VOICE_CLARITY,
+    BASS_BOOST
+}
+
+/**
  * Snapshot of the in-app media player across audio, background service, and video overlay.
  */
 data class PlaybackState(
@@ -21,7 +30,10 @@ data class PlaybackState(
     val sleepAtEndOfMedia: Boolean = false,
     val availableSubtitles: List<SubtitleTrack> = emptyList(),
     val activeSubtitleTrack: SubtitleTrack? = null,
-    val activeSubtitleText: String? = null
+    val activeSubtitleText: String? = null,
+    val loopStartMs: Long? = null,
+    val loopEndMs: Long? = null,
+    val eqPreset: AudioEqPreset = AudioEqPreset.FLAT
 ) {
     val hasActiveItem: Boolean
         get() = currentItem != null
@@ -31,6 +43,13 @@ data class PlaybackState(
 
     val hasSleepTimer: Boolean
         get() = sleepTimerEndEpochMs != null || sleepAtEndOfMedia
+
+    val hasActiveLoop: Boolean
+        get() {
+            val start = loopStartMs ?: return false
+            val end = loopEndMs ?: return false
+            return end > start
+        }
 
     val hasNext: Boolean
         get() {

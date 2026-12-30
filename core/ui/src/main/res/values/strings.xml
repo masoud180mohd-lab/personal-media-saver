@@ -341,7 +341,7 @@
     <string name="settings_backup_export">Export Backup</string>
     <string name="settings_backup_import">Restore Backup</string>
     <string name="settings_platform_health_title">Platform Status</string>
-    <string name="settings_platform_health_subtitle">Run live checks on all 8 platform adapters</string>
+    <string name="settings_platform_health_subtitle">Run live checks on all 9 platform adapters</string>
     <string name="settings_platform_health_run">Check</string>
     <string name="settings_health_operational">Operational</string>
     <string name="settings_health_degraded">Degraded</string>
@@ -350,4 +350,37 @@
     <string name="settings_saf_business_label">WhatsApp Business folder: %1$s</string>
     <string name="settings_saf_granted">Granted</string>
     <string name="settings_saf_missing">Not granted</string>
+
+    <string name="player_ab_loop">A-B Loop</string>
+    <string name="player_ab_loop_a_set">A %1$s → B?</string>
+    <string name="player_eq">EQ</string>
+    <string name="player_eq_title">Audio Equalizer</string>
+    <string name="player_eq_flat">Flat</string>
+    <string name="player_eq_flat_desc">Natural sound with no processing</string>
+    <string name="player_eq_voice">Lecture / Voice</string>
+    <string name="player_eq_voice_desc">Boosts speech clarity and reduces rumble</string>
+    <string name="player_eq_bass">Bass Boost</string>
+    <string name="player_eq_bass_desc">Adds warmth to music and nasheeds</string>
+    <string name="player_queue_count">Queue (%1$d)</string>
+    <string name="player_queue_title">Playback Queue (%1$d)</string>
+
+    <string name="settings_app_lock_title">App Lock (Biometric / PIN)</string>
+    <string name="settings_app_lock_subtitle">Require fingerprint or screen lock when opening the app</string>
+    <string name="app_lock_overlay_title">App Locked</string>
+    <string name="app_lock_overlay_subtitle">Verify your identity to access Personal Media Saver</string>
+    <string name="app_lock_unlock_button">Unlock</string>
+    <string name="app_lock_prompt_title">Unlock Media Saver</string>
+    <string name="app_lock_prompt_enable_subtitle">Confirm your identity to enable App Lock</string>
+    <string name="app_lock_prompt_disable_subtitle">Confirm your identity to disable App Lock</string>
+    <string name="app_lock_no_credential">Set a screen lock (PIN, pattern, or fingerprint) in Android Settings first</string>
+
+    <string name="vault_chip_label">Vault</string>
+    <string name="vault_title">Private Vault</string>
+    <string name="vault_subtitle">Hidden from gallery and backups</string>
+    <string name="vault_empty_title">Vault is empty</string>
+    <string name="vault_empty_description">Move downloaded videos, audio, or photos from History to keep them private inside the app</string>
+    <string name="vault_move_to_vault">Move to Vault</string>
+    <string name="vault_restore_to_gallery">Restore to Gallery</string>
+    <string name="vault_auth_title">Unlock Private Vault</string>
+    <string name="vault_auth_subtitle">Verify your identity to view private media</string>
 </resources>

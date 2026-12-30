@@ -7,6 +7,7 @@ import com.mediasaver.core.database.di.DatabaseModule
 import com.mediasaver.core.database.entity.WhatsAppStatusEntity
 import com.mediasaver.core.domain.repository.SettingsRepository
 import com.mediasaver.core.domain.repository.StatusRepository
+import com.mediasaver.core.domain.toolbox.MediaToolbox
 import com.mediasaver.core.domain.usecase.*
 import com.mediasaver.core.model.*
 import com.mediasaver.core.storage.MediaStoreManager
@@ -82,12 +83,45 @@ class WhatsAppStatusSaveTest {
                 else Result.success("content://media/${status.id}")
             }
         }
+        val unusedToolbox = object : MediaToolbox {
+            override suspend fun extractAudio(
+                sourcePath: String,
+                title: String,
+                platform: PlatformId,
+                onProgress: (Int) -> Unit
+            ): Result<DownloadTask> = error("unused")
+
+            override suspend fun splitVideoForStatus(
+                sourcePath: String,
+                title: String,
+                platform: PlatformId,
+                clipDurationSeconds: Int,
+                onProgress: (Int) -> Unit
+            ): Result<List<DownloadTask>> = error("unused")
+
+            override suspend fun trimVideo(
+                sourcePath: String,
+                title: String,
+                platform: PlatformId,
+                startMs: Long,
+                endMs: Long,
+                onProgress: (Int) -> Unit
+            ): Result<DownloadTask> = error("unused")
+
+            override suspend fun editAudioTags(
+                downloadId: String,
+                title: String,
+                artist: String?,
+                album: String?
+            ): Result<DownloadTask> = error("unused")
+        }
         val vm = StatusViewModel(
             CheckStatusPermissionUseCase(repo),
             ScanStatusesUseCase(repo),
             SaveStatusUseCase(repo),
             ObserveStatusesUseCase(repo),
-            SaveStatusUriUseCase(settings)
+            SaveStatusUriUseCase(settings),
+            ExtractAudioFromVideoUseCase(unusedToolbox)
         )
         val collector = CoroutineScope(Dispatchers.Unconfined).launch { vm.uiState.collect {} }
         try {

@@ -34,7 +34,7 @@ class StorageMaintenanceRepositoryImpl @Inject constructor(
     override suspend fun getStorageOverview(): StorageOverview = withContext(Dispatchers.IO) {
         val tempBytes = tempFileManager.calculateTempCacheBytes()
         val imageBytes = tempFileManager.calculateImageCacheBytes()
-        val completed = downloadDao.getCompletedDownloadsSnapshot()
+        val completed = downloadDao.getCompletedDownloadsSnapshot().filterNot { it.isPrivate }
         var missingCount = 0
         for (item in completed) {
             if (!mediaStoreManager.exists(item.filePath)) {
@@ -57,7 +57,7 @@ class StorageMaintenanceRepositoryImpl @Inject constructor(
     }
 
     override suspend fun cleanMissingHistoryEntries(): Int = withContext(Dispatchers.IO) {
-        val completed = downloadDao.getCompletedDownloadsSnapshot()
+        val completed = downloadDao.getCompletedDownloadsSnapshot().filterNot { it.isPrivate }
         var removedCount = 0
         for (item in completed) {
             if (!mediaStoreManager.exists(item.filePath)) {
@@ -71,7 +71,7 @@ class StorageMaintenanceRepositoryImpl @Inject constructor(
     override suspend fun exportBackupJson(): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val settings = settingsRepository.getSettings()
-            val completed = downloadDao.getCompletedDownloadsSnapshot()
+            val completed = downloadDao.getCompletedDownloadsSnapshot().filterNot { it.isPrivate }
             val byId = completed.associateBy { it.id }
 
             val favoriteKeys = completed
@@ -130,7 +130,9 @@ class StorageMaintenanceRepositoryImpl @Inject constructor(
                     endHour = s.nightEndHour
                 )
 
-                val completed = downloadDao.getCompletedDownloadsSnapshot()
+                // Do NOT overwrite device-specific appLockEnabled during restore to avoid locking out
+                // devices without biometric/PIN credentials configured.
+                val completed = downloadDao.getCompletedDownloadsSnapshot().filterNot { it.isPrivate }
                 val byPlatformMediaId = completed.associateBy { it.platform to it.mediaId }
                 val byPlatformUrl = completed.associateBy { it.platform to it.url }
 

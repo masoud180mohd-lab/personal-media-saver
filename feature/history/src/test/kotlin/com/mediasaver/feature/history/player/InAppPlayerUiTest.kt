@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.mediasaver.core.model.AudioEqPreset
 import com.mediasaver.core.model.DownloadStatus
 import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.PlatformId
@@ -390,5 +391,62 @@ class InAppPlayerUiTest {
         composeTestRule.onNodeWithText("CC").performClick()
         composeTestRule.onNodeWithText("Save subtitles").assertIsDisplayed().performClick()
         assertTrue(exportCalled)
+    }
+
+    @Test
+    fun `FullAudioPlayerContent exposes A-B loop, equalizer picker, and queue jump sheet`() {
+        val secondTask = sampleTask.copy(id = "audio_2", title = "002 - Sarf Lesson")
+        var loopClicked = false
+        var selectedEq: AudioEqPreset? = null
+        var jumpedId: String? = null
+
+        val state = PlaybackState(
+            currentItem = sampleTask,
+            queue = listOf(sampleTask, secondTask),
+            isVideo = false,
+            isPlaying = false,
+            positionMs = 15_000L,
+            durationMs = 180_000L,
+            loopStartMs = 10_000L,
+            loopEndMs = 25_000L,
+            eqPreset = AudioEqPreset.FLAT
+        )
+
+        composeTestRule.setContent {
+            FullAudioPlayerContent(
+                state = state,
+                onTogglePlayPause = {},
+                onSeekTo = {},
+                onRewind10 = {},
+                onForward10 = {},
+                onPrevious = {},
+                onNext = {},
+                onSelectSpeed = {},
+                onOpenExternal = {},
+                onCycleAbLoop = { loopClicked = true },
+                onSelectEqPreset = { selectedEq = it },
+                onPlayFromQueue = { jumpedId = it }
+            )
+        }
+
+        composeTestRule.onNodeWithText("00:10→00:25").performScrollTo().performClick()
+        assertTrue(loopClicked)
+
+        composeTestRule.onNodeWithText("EQ").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Lecture / Voice").assertIsDisplayed().performClick()
+        assertEquals(AudioEqPreset.VOICE_CLARITY, selectedEq)
+
+        composeTestRule.onNodeWithText("Queue (2)").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("002 - Sarf Lesson").assertIsDisplayed().performClick()
+        assertEquals("audio_2", jumpedId)
+    }
+
+    @Test
+    fun `nextAbLoopState sets A, swaps when B is before A, handles tiny span, and clears`() {
+        assertEquals(12_000L to null, InAppPlaybackController.nextAbLoopState(null, null, 12_000L, 60_000L))
+        assertEquals(12_000L to 30_000L, InAppPlaybackController.nextAbLoopState(12_000L, null, 30_000L, 60_000L))
+        assertEquals(5_000L to 12_000L, InAppPlaybackController.nextAbLoopState(12_000L, null, 5_000L, 60_000L))
+        assertEquals(12_000L to 13_000L, InAppPlaybackController.nextAbLoopState(12_000L, null, 12_100L, 60_000L))
+        assertEquals(null to null, InAppPlaybackController.nextAbLoopState(12_000L, 30_000L, 20_000L, 60_000L))
     }
 }

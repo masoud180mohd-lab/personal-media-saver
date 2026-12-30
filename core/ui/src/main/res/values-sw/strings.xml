@@ -341,7 +341,7 @@
     <string name="settings_backup_export">Hifadhi Nakala</string>
     <string name="settings_backup_import">Rejesha Nakala</string>
     <string name="settings_platform_health_title">Hali ya Majukwaa</string>
-    <string name="settings_platform_health_subtitle">Kagua afya ya majukwaa yote 8 sasa</string>
+    <string name="settings_platform_health_subtitle">Kagua afya ya majukwaa yote 9 sasa</string>
     <string name="settings_platform_health_run">Kagua</string>
     <string name="settings_health_operational">Inafanya kazi</string>
     <string name="settings_health_degraded">Inasuasua</string>
@@ -350,4 +350,37 @@
     <string name="settings_saf_business_label">Folda ya WhatsApp Biashara: %1$s</string>
     <string name="settings_saf_granted">Imeruhusiwa</string>
     <string name="settings_saf_missing">Haijaruhusiwa</string>
+
+    <string name="player_ab_loop">Rudia A-B</string>
+    <string name="player_ab_loop_a_set">A %1$s → B?</string>
+    <string name="player_eq">EQ</string>
+    <string name="player_eq_title">Equalizer ya Sauti</string>
+    <string name="player_eq_flat">Kawaida</string>
+    <string name="player_eq_flat_desc">Sauti asili bila mabadiliko</string>
+    <string name="player_eq_voice">Mhadhara / Sauti</string>
+    <string name="player_eq_voice_desc">Huwaza maneno na kupunguza kelele nzito</string>
+    <string name="player_eq_bass">Ongeza Bass</string>
+    <string name="player_eq_bass_desc">Huongeza nguvu ya besi kwa muziki na kaswida</string>
+    <string name="player_queue_count">Foleni (%1$d)</string>
+    <string name="player_queue_title">Foleni ya Kucheza (%1$d)</string>
+
+    <string name="settings_app_lock_title">Funga App (Alama ya Kidole / PIN)</string>
+    <string name="settings_app_lock_subtitle">Omba alama ya kidole au PIN unapofungua app</string>
+    <string name="app_lock_overlay_title">App Imefungwa</string>
+    <string name="app_lock_overlay_subtitle">Thibitisha utambulisho wako ili kufungua Personal Media Saver</string>
+    <string name="app_lock_unlock_button">Fungua</string>
+    <string name="app_lock_prompt_title">Fungua Media Saver</string>
+    <string name="app_lock_prompt_enable_subtitle">Thibitisha utambulisho wako ili kuwasha kufuli ya app</string>
+    <string name="app_lock_prompt_disable_subtitle">Thibitisha utambulisho wako ili kuzima kufuli ya app</string>
+    <string name="app_lock_no_credential">Weka kufuli ya simu (PIN, pattern, au alama ya kidole) kwenye Mipangilio ya Android kwanza</string>
+
+    <string name="vault_chip_label">Vault</string>
+    <string name="vault_title">Kificho cha Siri</string>
+    <string name="vault_subtitle">Imefichwa kwenye galeria na nakala</string>
+    <string name="vault_empty_title">Vault haina faili</string>
+    <string name="vault_empty_description">Hamisha video, sauti, au picha kutoka Historia ili zihifadhiwe kwa siri ndani ya app</string>
+    <string name="vault_move_to_vault">Hamishia Vault</string>
+    <string name="vault_restore_to_gallery">Rejesha Galeria</string>
+    <string name="vault_auth_title">Fungua Vault ya Siri</string>
+    <string name="vault_auth_subtitle">Thibitisha utambulisho wako ili kuona faili za siri</string>
 </resources>

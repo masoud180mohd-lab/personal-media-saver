@@ -232,10 +232,10 @@ class DownloadQueueManager(
         .map { entities -> entities.map { it.toDomain() } }
 
     /**
-     * Observable stream of the entire download history.
+     * Observable stream of the public (non-vault) download history.
      */
     val allTasksFlow: Flow<List<DownloadTask>> = downloadDao.observeAll()
-        .map { entities -> entities.map { it.toDomain() } }
+        .map { entities -> entities.filterNot { it.isPrivate }.map { it.toDomain() } }
 
     /**
      * Enqueues a new media download item.
@@ -663,7 +663,8 @@ class DownloadQueueManager(
             album = meta.album,
             trackNumber = meta.trackNumber,
             totalTracks = meta.totalTracks,
-            isFavorite = isFavorite
+            isFavorite = isFavorite,
+            isPrivate = isPrivate
         )
     }
 
@@ -697,7 +698,8 @@ class DownloadQueueManager(
             completedAt = completedAt,
             durationSeconds = durationSeconds,
             errorMessage = errorMessage,
-            isFavorite = isFavorite
+            isFavorite = isFavorite,
+            isPrivate = isPrivate
         )
     }
 

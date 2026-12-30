@@ -42,6 +42,10 @@ class UpdateSettingsUseCase @Inject constructor(
         settingsRepository.updateNightSchedule(enabled, startHour.mod(24), endHour.mod(24))
     }
 
+    suspend fun updateAppLockEnabled(enabled: Boolean) {
+        settingsRepository.updateAppLockEnabled(enabled)
+    }
+
     suspend fun resetToDefaults() {
         settingsRepository.resetToDefaults()
     }

@@ -7,6 +7,7 @@ import com.mediasaver.platform.facebook.FacebookAdapter
 import com.mediasaver.platform.instagram.InstagramAdapter
 import com.mediasaver.platform.pinterest.PinterestAdapter
 import com.mediasaver.platform.reddit.RedditAdapter
+import com.mediasaver.platform.soundcloud.SoundCloudAdapter
 import com.mediasaver.platform.tiktok.TikTokAdapter
 import com.mediasaver.platform.twitter.TwitterAdapter
 import com.mediasaver.platform.whatsapp.WhatsAppAdapter
@@ -36,7 +37,8 @@ object PlatformModule {
         facebookAdapter: FacebookAdapter,
         twitterAdapter: TwitterAdapter,
         pinterestAdapter: PinterestAdapter,
-        redditAdapter: RedditAdapter
+        redditAdapter: RedditAdapter,
+        soundCloudAdapter: SoundCloudAdapter
     ): @JvmSuppressWildcards List<PlatformAdapter> {
         return listOf(
             youTubeAdapter,
@@ -46,7 +48,8 @@ object PlatformModule {
             facebookAdapter,
             twitterAdapter,
             pinterestAdapter,
-            redditAdapter
+            redditAdapter,
+            soundCloudAdapter
         )
     }
 

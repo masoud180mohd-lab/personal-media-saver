@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
@@ -82,6 +84,8 @@ fun HistoryRow(
     onSplitStatus: ((Int) -> Unit)? = null,
     onTrimVideo: (() -> Unit)? = null,
     onEditAudioTags: (() -> Unit)? = null,
+    onToggleVault: (() -> Unit)? = null,
+    isVaultItem: Boolean = false,
     showVideoTools: Boolean = false,
     showAudioTagTool: Boolean = false,
     isSelectionMode: Boolean = false,
@@ -296,7 +300,7 @@ fun HistoryRow(
                                 onShare()
                             }
                         )
-                        if (onAddToPlaylist != null) {
+                        if (!isVaultItem && onAddToPlaylist != null) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(UiR.string.history_add_to_playlist)) },
                                 leadingIcon = {
@@ -309,6 +313,31 @@ fun HistoryRow(
                                 onClick = {
                                     menuExpanded = false
                                     onAddToPlaylist()
+                                }
+                            )
+                        }
+                        if (onToggleVault != null && !task.filePath.isNullOrBlank() &&
+                            !task.filePath.orEmpty().startsWith("https://", ignoreCase = true)
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (isVaultItem) UiR.string.vault_restore_to_gallery
+                                            else UiR.string.vault_move_to_vault
+                                        )
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isVaultItem) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onToggleVault()
                                 }
                             )
                         }

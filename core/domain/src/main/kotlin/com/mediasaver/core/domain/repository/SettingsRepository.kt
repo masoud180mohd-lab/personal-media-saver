@@ -43,5 +43,7 @@ interface SettingsRepository {
 
     suspend fun updateNightSchedule(enabled: Boolean, startHour: Int, endHour: Int) {}
 
+    suspend fun updateAppLockEnabled(enabled: Boolean) {}
+
     suspend fun resetToDefaults()
 }

@@ -22,7 +22,10 @@ data class HistoryUiState(
     val sortOrder: HistorySortOrder = HistorySortOrder.NEWEST,
     val selectedIds: Set<String> = emptySet(),
     val toolProgressLabel: String? = null,
-    val toolProgressPercent: Int? = null
+    val toolProgressPercent: Int? = null,
+    val vaultItems: List<DownloadTask> = emptyList(),
+    val isVaultMode: Boolean = false,
+    val isVaultUnlocked: Boolean = false
 ) {
     val totalItemCount: Int
         get() = completedItems.size

@@ -48,6 +48,7 @@ include(":platform:facebook")
 include(":platform:twitter")
 include(":platform:pinterest")
 include(":platform:reddit")
+include(":platform:soundcloud")
 
 // Feature modules
 include(":feature:home")

@@ -3,12 +3,14 @@ package com.mediasaver.core.download.di
 import com.mediasaver.core.domain.repository.DownloadRepository
 import com.mediasaver.core.domain.repository.LibraryRepository
 import com.mediasaver.core.domain.repository.StorageMaintenanceRepository
+import com.mediasaver.core.domain.repository.VaultRepository
 import com.mediasaver.core.domain.toolbox.MediaToolbox
 import com.mediasaver.core.download.muxing.DefaultMuxingEngine
 import com.mediasaver.core.download.muxing.MuxingEngine
 import com.mediasaver.core.download.repository.DownloadRepositoryImpl
 import com.mediasaver.core.download.repository.LibraryRepositoryImpl
 import com.mediasaver.core.download.repository.StorageMaintenanceRepositoryImpl
+import com.mediasaver.core.download.repository.VaultRepositoryImpl
 import com.mediasaver.core.download.toolbox.DefaultMediaToolbox
 import dagger.Binds
 import dagger.Module
@@ -42,4 +44,8 @@ abstract class DownloadModule {
     @Binds
     @Singleton
     abstract fun bindStorageMaintenanceRepository(impl: StorageMaintenanceRepositoryImpl): StorageMaintenanceRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindVaultRepository(impl: VaultRepositoryImpl): VaultRepository
 }

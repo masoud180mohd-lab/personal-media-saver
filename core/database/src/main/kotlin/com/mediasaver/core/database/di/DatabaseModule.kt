@@ -28,7 +28,10 @@ object DatabaseModule {
             MediaSaverDatabase::class.java,
             MediaSaverDatabase.DATABASE_NAME
         )
-            .addMigrations(MediaSaverDatabase.MIGRATION_1_2)
+            .addMigrations(
+                MediaSaverDatabase.MIGRATION_1_2,
+                MediaSaverDatabase.MIGRATION_2_3
+            )
             .build()
     }
 

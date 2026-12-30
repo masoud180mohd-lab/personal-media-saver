@@ -582,7 +582,8 @@ This document provides the definitive, end-to-end Quality Assurance (QA) checkli
 | **Section 8** | Settings & Preferences | 4 | 100% | `[ ] PASS / [ ] FAIL` |
 | **Section 9** | Edge Cases & Chaos | 7 | 100% | `[ ] PASS / [ ] FAIL` |
 | **Section 11** | v1.4.0 Offline Studio v2, Subtitles, Backup & Diagnostics | 7 | 100% | `[ ] PASS / [ ] FAIL` |
-| **TOTAL** | **All Journeys** | **43** | **100%** | **FINAL VERDICT: [ ] APPROVED** |
+| **Section 12** | v1.5.0 Player Pro v2, Private Vault, Biometric Lock, SoundCloud & Galaxy A16 QA | 6 | 100% | `[ ] PASS / [ ] FAIL` |
+| **TOTAL** | **All Journeys** | **49** | **100%** | **FINAL VERDICT: [ ] APPROVED** |
 
 ---
 
@@ -618,6 +619,39 @@ This document provides the definitive, end-to-end Quality Assurance (QA) checkli
 - Reset preferences or delete a playlist -> Tap **Restore Backup** -> Select the JSON file.
 - **Expected**: Portable settings, favorites, and playlists restore cleanly while device-specific WhatsApp SAF folder URIs remain untouched.
 
-### 11.7 8-Platform Health Diagnostics
+### 11.7 9-Platform Health Diagnostics
 - Open **Settings -> Data & Privacy -> Platform Status -> Check**.
-- **Expected**: All 8 adapters run concurrently (8s timeout) and report `Operational`, `Degraded`, or `Broken` with response latency (`ms`), plus WhatsApp Personal & Business SAF folder permission status.
+- **Expected**: All 9 adapters run concurrently (8s timeout) and report `Operational`, `Degraded`, or `Broken` with response latency (`ms`), plus WhatsApp Personal & Business SAF folder permission status.
+
+---
+
+## 12. v1.5.0 Additions — Player Pro v2, Private Vault, SoundCloud & Galaxy A16 Hardware QA
+
+### 12.1 A-B Loop (Video & Audio Player)
+- Open any saved video or audio track -> Tap **A-B Loop** at position A -> Tap again at position B -> Verify playback jumps smoothly from B back to A -> Tap a third time to clear.
+- **Expected**: Loop clears automatically when switching tracks or closing the player.
+
+### 12.2 Audio Equalizer / Lecture Clarity Boost
+- Open **EQ** inside the audio or video player -> Select **Lecture / Voice** and **Bass Boost**, then return to **Flat**.
+- **Expected**: Preset persists across tracks and restarts; zero crashes on devices lacking hardware audiofx HAL.
+
+### 12.3 In-Player Queue Sheet
+- Start playback from a multi-item History or Playlist list -> Tap **Queue (N)** -> Tap another entry.
+- **Expected**: Active track is highlighted and playback jumps immediately to the selected item.
+
+### 12.4 Biometric App Lock & Private Vault (100% On-Device)
+- Open **Settings -> Data & Privacy -> App Lock (Biometric / PIN)** -> Enable (requires device screen lock + authentication).
+- Background and reopen the app -> Verify `AppLockOverlay` appears and `FLAG_SECURE` prevents screenshots.
+- In **History**, move an item via **Move to Vault** -> Confirm it vanishes from public History and Gallery (`filesDir/vault/.nomedia`).
+- Run **Clear History** -> Confirm Vault items remain untouched -> Open **Vault** chip (authenticated) -> Play inside app -> **Restore to Gallery**.
+- **Expected**: Restored item returns to `MediaStore` and public History cleanly; JSON backup never contains Vault entries or `appLockEnabled`.
+
+### 12.5 SoundCloud Public Track Extraction
+- Paste a public SoundCloud track URL (`https://soundcloud.com/<user>/<track>` or `https://on.soundcloud.com/<token>`).
+- **Expected**: Preview card displays track title, artist, artwork, duration, and downloadable progressive MP3/AAC audio stream saved under `Music/MediaSaver/SoundCloud/`.
+
+### 12.6 Samsung Galaxy A16 (Android 14/15) Hardware Smoke Test
+- Install signed release build: `adb install -r app/build/outputs/apk/release/app-release.apk`.
+- Cold start timing: `adb shell am start-activity -W -n com.mediasaver/.MainActivity` (target `TotalTime < 2000 ms`).
+- Logcat check: `adb logcat -d -s MediaSaver:* AndroidRuntime:E` (verify zero crashes/ANRs).
+- Verify Scoped Storage writes, WhatsApp Personal/Business SAF persistence, Vault `.nomedia` hiding, and smooth ExoPlayer A-B/EQ playback under 4 GB RAM.

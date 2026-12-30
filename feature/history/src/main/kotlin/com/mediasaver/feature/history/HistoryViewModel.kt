@@ -10,9 +10,12 @@ import com.mediasaver.core.domain.usecase.DeletePlaylistUseCase
 import com.mediasaver.core.domain.usecase.EditAudioTagsUseCase
 import com.mediasaver.core.domain.usecase.ExtractAudioFromVideoUseCase
 import com.mediasaver.core.domain.usecase.GetDownloadHistoryUseCase
+import com.mediasaver.core.domain.usecase.MoveToVaultUseCase
 import com.mediasaver.core.domain.usecase.ObservePlaylistDownloadIdsUseCase
 import com.mediasaver.core.domain.usecase.ObservePlaylistsUseCase
+import com.mediasaver.core.domain.usecase.ObserveVaultDownloadsUseCase
 import com.mediasaver.core.domain.usecase.RemoveFromPlaylistUseCase
+import com.mediasaver.core.domain.usecase.RestoreFromVaultUseCase
 import com.mediasaver.core.domain.usecase.SplitVideoForStatusUseCase
 import com.mediasaver.core.domain.usecase.ToggleFavoriteUseCase
 import com.mediasaver.core.domain.usecase.TrimVideoUseCase
@@ -51,7 +54,10 @@ class HistoryViewModel @Inject constructor(
     private val extractAudioFromVideoUseCase: ExtractAudioFromVideoUseCase,
     private val splitVideoForStatusUseCase: SplitVideoForStatusUseCase,
     private val trimVideoUseCase: TrimVideoUseCase,
-    private val editAudioTagsUseCase: EditAudioTagsUseCase
+    private val editAudioTagsUseCase: EditAudioTagsUseCase,
+    private val observeVaultDownloadsUseCase: ObserveVaultDownloadsUseCase,
+    private val moveToVaultUseCase: MoveToVaultUseCase,
+    private val restoreFromVaultUseCase: RestoreFromVaultUseCase
 ) : ViewModel() {
 
     private data class DialogState(
@@ -72,9 +78,15 @@ class HistoryViewModel @Inject constructor(
         val percent: Int? = null
     )
 
+    private data class VaultState(
+        val isVaultMode: Boolean = false,
+        val isVaultUnlocked: Boolean = false
+    )
+
     private val _dialogState = MutableStateFlow(DialogState())
     private val _libraryControls = MutableStateFlow(LibraryControls())
     private val _toolState = MutableStateFlow(ToolProgressState())
+    private val _vaultState = MutableStateFlow(VaultState())
     private val _userMessage = MutableStateFlow<String?>(null)
     private var activeToolJob: Job? = null
 
@@ -92,15 +104,16 @@ class HistoryViewModel @Inject constructor(
         combine(
             getDownloadHistoryUseCase(),
             observePlaylistsUseCase(),
-            activePlaylistIdsFlow
-        ) { historyItems, playlists, playlistIds ->
-            Triple(historyItems, playlists, playlistIds)
+            activePlaylistIdsFlow,
+            observeVaultDownloadsUseCase()
+        ) { historyItems, playlists, playlistIds, vaultItems ->
+            Quad(historyItems, playlists, playlistIds, vaultItems)
         },
         _dialogState,
         _libraryControls,
-        _toolState,
+        combine(_toolState, _vaultState) { tool, vault -> tool to vault },
         _userMessage
-    ) { (historyItems, playlists, playlistIds), dialogs, controls, tool, message ->
+    ) { (historyItems, playlists, playlistIds, vaultItems), dialogs, controls, (tool, vault), message ->
         val validPlaylistId = controls.activePlaylistId?.takeIf { id -> playlists.any { it.id == id } }
         val validSelected = controls.selectedIds.intersect(historyItems.mapTo(hashSetOf()) { it.id })
         HistoryUiState(
@@ -117,7 +130,10 @@ class HistoryViewModel @Inject constructor(
             sortOrder = controls.sortOrder,
             selectedIds = validSelected,
             toolProgressLabel = tool.label,
-            toolProgressPercent = tool.percent
+            toolProgressPercent = tool.percent,
+            vaultItems = vaultItems,
+            isVaultMode = vault.isVaultMode,
+            isVaultUnlocked = vault.isVaultUnlocked
         )
     }.stateIn(
         scope = viewModelScope,
@@ -422,4 +438,56 @@ class HistoryViewModel @Inject constructor(
     fun dismissMessage() {
         _userMessage.value = null
     }
+
+    fun setVaultMode(enabled: Boolean) {
+        _vaultState.update { current ->
+            current.copy(
+                isVaultMode = enabled,
+                isVaultUnlocked = if (!enabled) false else current.isVaultUnlocked
+            )
+        }
+        if (enabled) {
+            clearSelection()
+        }
+    }
+
+    fun setVaultUnlocked(unlocked: Boolean) {
+        _vaultState.update {
+            it.copy(
+                isVaultUnlocked = unlocked,
+                isVaultMode = if (unlocked) true else it.isVaultMode
+            )
+        }
+    }
+
+    fun lockVault() {
+        _vaultState.value = VaultState(isVaultMode = false, isVaultUnlocked = false)
+    }
+
+    fun moveToVault(task: DownloadTask) {
+        viewModelScope.launch {
+            moveToVaultUseCase(task.id)
+                .onSuccess {
+                    _libraryControls.update { it.copy(selectedIds = it.selectedIds - task.id) }
+                    _userMessage.value = "Moved to Private Vault"
+                }
+                .onFailure { e ->
+                    _userMessage.value = e.localizedMessage ?: "Failed to move item to Vault"
+                }
+        }
+    }
+
+    fun restoreFromVault(task: DownloadTask) {
+        viewModelScope.launch {
+            restoreFromVaultUseCase(task.id)
+                .onSuccess {
+                    _userMessage.value = "Restored to Gallery"
+                }
+                .onFailure { e ->
+                    _userMessage.value = e.localizedMessage ?: "Failed to restore item"
+                }
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 }

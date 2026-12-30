@@ -162,6 +162,8 @@ class DuplicateDetectorTest {
         override suspend fun getById(id: String): DownloadEntity? = items.firstOrNull { it.id == id }
         override fun observeById(id: String): Flow<DownloadEntity?> = emptyFlow()
         override fun observeAll(): Flow<List<DownloadEntity>> = emptyFlow()
+        override fun observePublicDownloads(): Flow<List<DownloadEntity>> = emptyFlow()
+        override fun observeVaultDownloads(): Flow<List<DownloadEntity>> = emptyFlow()
         override suspend fun updateStatus(id: String, status: String, updatedAt: Long) {}
         override suspend fun updateProgress(id: String, downloadedBytes: Long, totalBytes: Long?, updatedAt: Long) {}
         override suspend fun markCompleted(id: String, filePath: String, fileHash: String?, mimeType: String?, completedAt: Long, updatedAt: Long) {}
@@ -183,6 +185,7 @@ class DuplicateDetectorTest {
         }
         override suspend fun updateRetryCount(id: String, retryCount: Int, updatedAt: Long) {}
         override suspend fun setFavorite(id: String, isFavorite: Boolean, updatedAt: Long) {}
+        override suspend fun updatePrivacy(id: String, isPrivate: Boolean, filePath: String, updatedAt: Long) {}
         override suspend fun updateAudioMetadata(
             id: String,
             title: String,
