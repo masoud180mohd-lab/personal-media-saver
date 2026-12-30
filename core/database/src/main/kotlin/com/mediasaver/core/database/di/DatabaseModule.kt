@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import com.mediasaver.core.database.MediaSaverDatabase
 import com.mediasaver.core.database.dao.DownloadDao
+import com.mediasaver.core.database.dao.PlaylistDao
 import com.mediasaver.core.database.dao.StreamOptionDao
 import com.mediasaver.core.database.dao.WhatsAppStatusDao
 import dagger.Module
@@ -27,7 +28,7 @@ object DatabaseModule {
             MediaSaverDatabase::class.java,
             MediaSaverDatabase.DATABASE_NAME
         )
-            .fallbackToDestructiveMigration()
+            .addMigrations(MediaSaverDatabase.MIGRATION_1_2)
             .build()
     }
 
@@ -44,5 +45,10 @@ object DatabaseModule {
     @Provides
     fun provideWhatsAppStatusDao(database: MediaSaverDatabase): WhatsAppStatusDao {
         return database.whatsappStatusDao()
+    }
+
+    @Provides
+    fun providePlaylistDao(database: MediaSaverDatabase): PlaylistDao {
+        return database.playlistDao()
     }
 }

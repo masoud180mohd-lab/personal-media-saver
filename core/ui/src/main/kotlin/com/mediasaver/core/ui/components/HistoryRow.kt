@@ -1,9 +1,10 @@
 package com.mediasaver.core.ui.components
 
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,13 +18,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,27 +66,57 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HistoryRow(
     task: DownloadTask,
     onOpen: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onToggleFavorite: (() -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = null,
+    onExtractAudio: (() -> Unit)? = null,
+    onSplitStatus: ((Int) -> Unit)? = null,
+    showVideoTools: Boolean = false,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+
+    val containerColor = if (isSelectionMode && isSelected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val borderColor = if (isSelectionMode && isSelected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
 
     Card(
         shape = CardShape,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = containerColor
         ),
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onOpen() }
+            .combinedClickable(
+                onClick = {
+                    if (isSelectionMode) {
+                        onToggleSelect?.invoke()
+                    } else {
+                        onOpen()
+                    }
+                },
+                onLongClick = onLongPress
+            )
             .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
+                width = if (isSelectionMode && isSelected) 1.5.dp else 1.dp,
+                color = borderColor,
                 shape = CardShape
             )
     ) {
@@ -87,8 +125,15 @@ fun HistoryRow(
                 .fillMaxWidth()
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (isSelectionMode) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onToggleSelect?.invoke() }
+                )
+            }
+
             // 56dp rounded thumb (ThumbShape 16dp)
             Box(
                 modifier = Modifier
@@ -183,66 +228,153 @@ fun HistoryRow(
                 )
             }
 
-            // Trailing overflow menu
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
+            // Favorite heart toggle (hidden during multi-select)
+            if (!isSelectionMode && onToggleFavorite != null) {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = stringResource(UiR.string.history_options),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        imageVector = if (task.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = stringResource(UiR.string.history_favorite),
+                        tint = if (task.isFavorite) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
                     )
                 }
+            }
 
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(UiR.string.history_open)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
+            // Trailing overflow menu
+            if (!isSelectionMode) {
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = stringResource(UiR.string.history_options),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(UiR.string.history_open)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onOpen()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(UiR.string.history_share)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onShare()
+                            }
+                        )
+                        if (onAddToPlaylist != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(UiR.string.history_add_to_playlist)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onAddToPlaylist()
+                                }
                             )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onOpen()
                         }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(UiR.string.history_share)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onShare()
+                        if (showVideoTools && (onExtractAudio != null || onSplitStatus != null)) {
+                            HorizontalDivider()
+                            if (onExtractAudio != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(UiR.string.history_extract_audio)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.GraphicEq,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onExtractAudio()
+                                    }
+                                )
+                            }
+                            if (onSplitStatus != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(UiR.string.history_split_status_30)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCut,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onSplitStatus(30)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(UiR.string.history_split_status_60)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCut,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onSplitStatus(60)
+                                    }
+                                )
+                            }
+                            HorizontalDivider()
                         }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(stringResource(UiR.string.history_delete), color = MaterialTheme.colorScheme.error)
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
-                        }
-                    )
+                        DropdownMenuItem(
+                            text = {
+                                Text(stringResource(UiR.string.history_delete), color = MaterialTheme.colorScheme.error)
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            }
+                        )
+                    }
                 }
             }
         }

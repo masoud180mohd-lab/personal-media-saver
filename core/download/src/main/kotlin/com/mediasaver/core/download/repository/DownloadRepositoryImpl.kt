@@ -106,6 +106,10 @@ class DownloadRepositoryImpl private constructor(
         downloadQueueManager.retryAllFailed()
     }
 
+    override suspend fun startScheduledNow() {
+        downloadQueueManager.startScheduledNow()
+    }
+
     override suspend fun delete(downloadId: String) {
         downloadQueueManager.delete(downloadId)
     }
@@ -163,7 +167,8 @@ class DownloadRepositoryImpl private constructor(
             artist = meta.artist,
             album = meta.album,
             trackNumber = meta.trackNumber,
-            totalTracks = meta.totalTracks
+            totalTracks = meta.totalTracks,
+            isFavorite = isFavorite
         )
     }
 }

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FitScreen
@@ -113,6 +114,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -129,6 +131,7 @@ import coil.request.ImageRequest
 import com.mediasaver.core.model.PlaybackState
 import com.mediasaver.core.model.SUPPORTED_PLAYBACK_SPEEDS
 import com.mediasaver.core.model.StreamInfo
+import com.mediasaver.core.model.SubtitleTrack
 import com.mediasaver.core.model.companionAudio
 import com.mediasaver.core.model.formatPlaybackTime
 import com.mediasaver.core.ui.R as UiR
@@ -348,7 +351,8 @@ fun FullAudioPlayerSheet(
     onDownloadCurrent: (() -> Unit)? = null,
     onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
     onSetSleepAtEndOfMedia: (() -> Unit)? = null,
-    onCancelSleepTimer: (() -> Unit)? = null
+    onCancelSleepTimer: (() -> Unit)? = null,
+    onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null
 ) {
     if (state.currentItem == null) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -391,7 +395,8 @@ fun FullAudioPlayerContent(
     onDownloadCurrent: (() -> Unit)? = null,
     onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
     onSetSleepAtEndOfMedia: (() -> Unit)? = null,
-    onCancelSleepTimer: (() -> Unit)? = null
+    onCancelSleepTimer: (() -> Unit)? = null,
+    onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null
 ) {
     val item = state.currentItem ?: return
     val isStream = state.isRemoteStream
@@ -704,7 +709,8 @@ fun InAppVideoPlayerDialog(
     onDownloadCurrent: (() -> Unit)? = null,
     onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
     onSetSleepAtEndOfMedia: (() -> Unit)? = null,
-    onCancelSleepTimer: (() -> Unit)? = null
+    onCancelSleepTimer: (() -> Unit)? = null,
+    onSelectSubtitle: ((SubtitleTrack?) -> Unit)? = null
 ) {
     val item = state.currentItem ?: return
     val isStream = state.isRemoteStream
@@ -726,6 +732,7 @@ fun InAppVideoPlayerDialog(
     var unlockTick by remember { mutableIntStateOf(0) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
+    var showSubtitleDialog by remember { mutableStateOf(false) }
     var gestureHud by remember { mutableStateOf<GestureHudState?>(null) }
     var gestureHudTick by remember { mutableIntStateOf(0) }
     var surfaceWidthPx by remember { mutableIntStateOf(0) }
@@ -753,9 +760,10 @@ fun InAppVideoPlayerDialog(
         state.errorMessage,
         isLocked,
         showQualityDialog,
-        showSleepDialog
+        showSleepDialog,
+        showSubtitleDialog
     ) {
-        if (!isLocked && showControls && !showQualityDialog && !showSleepDialog &&
+        if (!isLocked && showControls && !showQualityDialog && !showSleepDialog && !showSubtitleDialog &&
             state.isPlaying && !state.isBuffering && state.errorMessage == null
         ) {
             delay(3_500L)
@@ -962,6 +970,36 @@ fun InAppVideoPlayerDialog(
                     }
                 }
 
+                // Active CC subtitle overlay (BiDi/RTL-aware via TextDirection.Content)
+                val captionText = state.activeSubtitleText
+                if (!captionText.isNullOrBlank()) {
+                    val captionBottomPadding = when {
+                        showControls && !isLocked -> if (isFullscreen) 172.dp else maxOf(bottomInset + 186.dp, 200.dp)
+                        isFullscreen -> 24.dp
+                        else -> maxOf(bottomInset + 24.dp, 36.dp)
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 24.dp)
+                            .padding(bottom = captionBottomPadding),
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Black.copy(alpha = 0.78f)
+                    ) {
+                        Text(
+                            text = captionText,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                textDirection = TextDirection.Content,
+                                lineHeight = 24.sp
+                            ),
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
                 // Transient HUD badge for double-tap seek / swipe brightness & volume
                 AnimatedVisibility(
                     visible = gestureHud != null,
@@ -1114,9 +1152,10 @@ fun InAppVideoPlayerDialog(
                                 )
                             }
 
-                            // Pro action strip (Download, Background Audio, PiP, Sleep Timer)
+                            // Pro action strip (Download, Background Audio, PiP, CC, Sleep Timer)
                             if (onDownloadCurrent != null || onSwitchToBackgroundAudio != null ||
-                                onEnterPip != null || onSetSleepTimerMinutes != null
+                                onEnterPip != null || onSetSleepTimerMinutes != null ||
+                                (onSelectSubtitle != null && state.availableSubtitles.isNotEmpty())
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -1133,6 +1172,17 @@ fun InAppVideoPlayerDialog(
                                             onClick = {
                                                 bumpControlsTimer()
                                                 onDownloadCurrent()
+                                            }
+                                        )
+                                    }
+                                    if (onSelectSubtitle != null && state.availableSubtitles.isNotEmpty()) {
+                                        HudActionChip(
+                                            icon = Icons.Rounded.ClosedCaption,
+                                            label = stringResource(UiR.string.player_subtitles_cc),
+                                            highlighted = state.activeSubtitleTrack != null,
+                                            onClick = {
+                                                bumpControlsTimer()
+                                                showSubtitleDialog = true
                                             }
                                         )
                                     }
@@ -1396,7 +1446,108 @@ fun InAppVideoPlayerDialog(
                 }
             )
         }
+
+        if (showSubtitleDialog && onSelectSubtitle != null) {
+            SubtitlePickerDialog(
+                tracks = state.availableSubtitles,
+                activeTrack = state.activeSubtitleTrack,
+                onDismiss = { showSubtitleDialog = false },
+                onSelect = { track ->
+                    showSubtitleDialog = false
+                    onSelectSubtitle(track)
+                }
+            )
+        }
     }
+}
+
+@Composable
+private fun SubtitlePickerDialog(
+    tracks: List<SubtitleTrack>,
+    activeTrack: SubtitleTrack?,
+    onDismiss: () -> Unit,
+    onSelect: (SubtitleTrack?) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = CardShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        title = {
+            Text(
+                text = stringResource(UiR.string.player_subtitles_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ThumbShape)
+                        .clickable { onSelect(null) }
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(UiR.string.player_subtitles_off),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (activeTrack == null) FontWeight.Bold else FontWeight.Normal,
+                        color = if (activeTrack == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                    if (activeTrack == null) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                tracks.forEach { track ->
+                    val isSelected = activeTrack?.url == track.url
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ThumbShape)
+                            .clickable { onSelect(track) }
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (track.isAutoGenerated) {
+                                stringResource(UiR.string.player_subtitles_auto, track.languageName)
+                            } else {
+                                track.languageName
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(UiR.string.common_close))
+            }
+        }
+    )
 }
 
 @Composable

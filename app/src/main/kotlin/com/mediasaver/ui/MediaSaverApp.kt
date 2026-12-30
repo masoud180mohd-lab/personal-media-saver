@@ -345,14 +345,15 @@ fun MediaSaverApp(
                         }
                     },
                     onPlayInApp = playbackController?.let { controller ->
-                        { task, queue, isVideo, companionAudioUrl, availableStreams, activeStream ->
+                        { task, queue, isVideo, companionAudioUrl, availableStreams, activeStream, availableSubtitles ->
                             controller.play(
                                 task = task,
                                 queue = queue,
                                 isVideo = isVideo,
                                 companionAudioUrl = companionAudioUrl,
                                 availableStreams = availableStreams,
-                                activeStream = activeStream
+                                activeStream = activeStream,
+                                availableSubtitles = availableSubtitles
                             )
                             if (!isVideo) {
                                 showFullAudioPlayer = true
@@ -456,6 +457,9 @@ fun MediaSaverApp(
             },
             onCancelSleepTimer = playbackController?.let { controller ->
                 { controller.cancelSleepTimer() }
+            },
+            onSelectSubtitle = playbackController?.let { controller ->
+                { track -> controller.selectSubtitleTrack(track) }
             }
         )
     }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Pause
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.mediasaver.core.common.ScheduleWindow
 import com.mediasaver.core.model.DownloadProgressInfo
 import com.mediasaver.core.model.DownloadStatus
 import com.mediasaver.core.model.DownloadTask
@@ -52,6 +54,7 @@ import com.mediasaver.core.ui.R as UiR
 import com.mediasaver.core.ui.components.AppSnackbar
 import com.mediasaver.core.ui.components.DownloadProgressCard
 import com.mediasaver.core.ui.components.EmptyState
+import com.mediasaver.core.ui.theme.CardShape
 import com.mediasaver.core.ui.theme.ChipShape
 import com.mediasaver.core.ui.theme.MediaSaverTheme
 import java.util.Locale
@@ -83,7 +86,8 @@ fun DownloadScreen(
         onPauseAll = { viewModel.pauseAll() },
         onResumeAll = { viewModel.resumeAll() },
         onCancelAll = { viewModel.cancelAll() },
-        onRetryAllFailed = { viewModel.retryAllFailed() }
+        onRetryAllFailed = { viewModel.retryAllFailed() },
+        onStartScheduledNow = { viewModel.startScheduledNow() }
     )
 }
 
@@ -100,7 +104,8 @@ fun DownloadScreenContent(
     onPauseAll: () -> Unit = {},
     onResumeAll: () -> Unit = {},
     onCancelAll: () -> Unit = {},
-    onRetryAllFailed: () -> Unit = {}
+    onRetryAllFailed: () -> Unit = {},
+    onStartScheduledNow: () -> Unit = {}
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -172,6 +177,50 @@ fun DownloadScreenContent(
                 val hasPaused = pausedCount > 0
                 val hasFailed = uiState.activeTasks.any { it.status == DownloadStatus.FAILED }
                 val hasNonTerminal = uiState.activeTasks.any { !it.status.isTerminal }
+
+                if (uiState.isWaitingForNightSchedule) {
+                    Surface(
+                        shape = CardShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bedtime,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    UiR.string.downloads_waiting_night_schedule,
+                                    ScheduleWindow.formatWindow(uiState.nightStartHour, uiState.nightEndHour)
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = onStartScheduledNow,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(UiR.string.downloads_start_now),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // Sticky summary row: live speed + transferring count + paused count
                 if (hasActive || hasPaused) {

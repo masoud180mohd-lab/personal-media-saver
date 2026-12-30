@@ -88,5 +88,8 @@ data class DownloadEntity(
     val completedAt: Long? = null,
 
     @ColumnInfo(name = "durationSeconds")
-    val durationSeconds: Int? = null
+    val durationSeconds: Int? = null,
+
+    @ColumnInfo(name = "isFavorite", defaultValue = "0")
+    val isFavorite: Boolean = false
 )

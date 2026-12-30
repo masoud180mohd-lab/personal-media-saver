@@ -39,6 +39,9 @@ class SettingsRepositoryImpl @Inject constructor(
         val AUTO_DELETE_TEMP_FILES = booleanPreferencesKey("auto_delete_temp_files")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val LANGUAGE_CODE = stringPreferencesKey("language_code")
+        val NIGHT_SCHEDULE_ENABLED = booleanPreferencesKey("night_schedule_enabled")
+        val NIGHT_START_HOUR = intPreferencesKey("night_start_hour")
+        val NIGHT_END_HOUR = intPreferencesKey("night_end_hour")
     }
 
     override val settings: Flow<AppSettings> = dataStore.data
@@ -63,7 +66,10 @@ class SettingsRepositoryImpl @Inject constructor(
                 themeMode = preferences[PreferencesKeys.THEME_MODE]?.let {
                     runCatching { ThemeMode.valueOf(it) }.getOrDefault(ThemeMode.SYSTEM)
                 } ?: ThemeMode.SYSTEM,
-                languageCode = preferences[PreferencesKeys.LANGUAGE_CODE] ?: ""
+                languageCode = preferences[PreferencesKeys.LANGUAGE_CODE] ?: "",
+                nightScheduleEnabled = preferences[PreferencesKeys.NIGHT_SCHEDULE_ENABLED] ?: false,
+                nightStartHour = (preferences[PreferencesKeys.NIGHT_START_HOUR] ?: 0).mod(24),
+                nightEndHour = (preferences[PreferencesKeys.NIGHT_END_HOUR] ?: 6).mod(24)
             )
         }
 
@@ -144,6 +150,14 @@ class SettingsRepositoryImpl @Inject constructor(
     override suspend fun updateLanguageCode(languageCode: String) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.LANGUAGE_CODE] = languageCode.trim().lowercase()
+        }
+    }
+
+    override suspend fun updateNightSchedule(enabled: Boolean, startHour: Int, endHour: Int) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.NIGHT_SCHEDULE_ENABLED] = enabled
+            preferences[PreferencesKeys.NIGHT_START_HOUR] = startHour.mod(24)
+            preferences[PreferencesKeys.NIGHT_END_HOUR] = endHour.mod(24)
         }
     }
 

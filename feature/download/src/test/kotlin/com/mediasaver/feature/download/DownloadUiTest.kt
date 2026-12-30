@@ -231,4 +231,37 @@ class DownloadUiTest {
         org.junit.Assert.assertEquals(1, retryFailedCount)
         org.junit.Assert.assertEquals(1, cancelAllCount)
     }
+
+    @Test
+    fun `DownloadScreenContent displays night schedule waiting banner and triggers Start Now`() {
+        val queuedTask = DownloadTask(
+            id = "q1",
+            url = "https://youtube.com/watch?v=q1",
+            platform = PlatformId.YOUTUBE,
+            mediaId = "q1",
+            title = "Queued Night Video",
+            status = DownloadStatus.QUEUED
+        )
+        var startNowCalled = false
+
+        composeTestRule.setContent {
+            DownloadScreenContent(
+                uiState = DownloadUiState(
+                    activeTasks = listOf(queuedTask),
+                    nightScheduleEnabled = true,
+                    nightStartHour = 23,
+                    nightEndHour = 5,
+                    isWaitingForNightSchedule = true
+                ),
+                snackbarHostState = SnackbarHostState(),
+                onCancelDownload = {},
+                onRetryDownload = {},
+                onStartScheduledNow = { startNowCalled = true }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Waiting for night schedule (23:00–05:00)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Start Now").assertIsDisplayed().performClick()
+        assertTrue(startNowCalled)
+    }
 }

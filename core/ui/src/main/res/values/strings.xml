@@ -276,4 +276,41 @@
     <string name="quick_share_items_count">%1$d items</string>
     <string name="quick_share_videos_count">%1$d videos</string>
     <string name="quick_share_queued_toast">Download started in background</string>
+
+    <string name="history_extract_audio">Extract Audio</string>
+    <string name="history_split_status_30">Split for Status (30s)</string>
+    <string name="history_split_status_60">Split for Status (60s)</string>
+    <string name="history_tool_extracting">Extracting audio...</string>
+    <string name="history_tool_splitting">Splitting video clips...</string>
+    <string name="history_tool_audio_done">Audio extracted and saved</string>
+    <string name="history_tool_split_done">Saved %1$d status clips</string>
+    <string name="history_filter_favorites">Favorites</string>
+    <string name="history_filter_video">Video</string>
+    <string name="history_filter_audio">Audio</string>
+    <string name="history_filter_image">Photos</string>
+    <string name="history_sort_newest">Newest</string>
+    <string name="history_sort_oldest">Oldest</string>
+    <string name="history_sort_largest">Largest</string>
+    <string name="history_sort_title">Title A–Z</string>
+    <string name="history_favorite">Favorite</string>
+    <string name="history_playlists">Playlists</string>
+    <string name="history_new_playlist">New Playlist</string>
+    <string name="history_playlist_name_hint">Playlist name</string>
+    <string name="history_add_to_playlist">Add to Playlist</string>
+    <string name="history_selected_items">%1$d selected</string>
+    <string name="history_play_playlist">Play</string>
+    <string name="history_no_playlists">No playlists yet. Create one to organize your saved media.</string>
+    <string name="history_create">Create</string>
+    <string name="history_share_selected">Share</string>
+    <string name="history_delete_selected">Delete</string>
+
+    <string name="player_subtitles_cc">CC</string>
+    <string name="player_subtitles_title">Subtitles</string>
+    <string name="player_subtitles_off">Off</string>
+    <string name="player_subtitles_auto">%1$s (Auto)</string>
+
+    <string name="settings_night_schedule_title">Night Download Schedule</string>
+    <string name="settings_night_schedule_subtitle">Hold queued downloads until %1$s</string>
+    <string name="downloads_waiting_night_schedule">Waiting for night schedule (%1$s)</string>
+    <string name="downloads_start_now">Start Now</string>
 </resources>

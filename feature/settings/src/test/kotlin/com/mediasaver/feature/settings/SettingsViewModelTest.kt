@@ -33,6 +33,13 @@ class SettingsViewModelTest {
         override suspend fun updateLanguageCode(languageCode: String) {
             stateFlow.value = stateFlow.value.copy(languageCode = languageCode.trim().lowercase())
         }
+        override suspend fun updateNightSchedule(enabled: Boolean, startHour: Int, endHour: Int) {
+            stateFlow.value = stateFlow.value.copy(
+                nightScheduleEnabled = enabled,
+                nightStartHour = startHour.mod(24),
+                nightEndHour = endHour.mod(24)
+            )
+        }
         override suspend fun resetToDefaults() {
             stateFlow.value = AppSettings()
         }
@@ -83,5 +90,25 @@ class SettingsViewModelTest {
 
         updateUseCase.resetToDefaults()
         assertEquals(ThemeMode.SYSTEM, getUseCase().first().themeMode)
+    }
+
+    @Test
+    fun `updateNightSchedule persists enabled window and resets cleanly`() = runBlocking {
+        val stateFlow = MutableStateFlow(AppSettings())
+        val repo = fakeRepo(stateFlow)
+        val updateUseCase = UpdateSettingsUseCase(repo)
+        val getUseCase = GetSettingsUseCase(repo)
+
+        updateUseCase.updateNightSchedule(enabled = true, startHour = 23, endHour = 5)
+        val updated = getUseCase().first()
+        assertEquals(true, updated.nightScheduleEnabled)
+        assertEquals(23, updated.nightStartHour)
+        assertEquals(5, updated.nightEndHour)
+
+        updateUseCase.resetToDefaults()
+        val reset = getUseCase().first()
+        assertEquals(false, reset.nightScheduleEnabled)
+        assertEquals(0, reset.nightStartHour)
+        assertEquals(6, reset.nightEndHour)
     }
 }

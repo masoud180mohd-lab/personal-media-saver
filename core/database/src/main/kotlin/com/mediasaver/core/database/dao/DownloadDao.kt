@@ -137,6 +137,9 @@ interface DownloadDao {
     @Query("UPDATE downloads SET retryCount = :retryCount, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateRetryCount(id: String, retryCount: Int, updatedAt: Long = System.currentTimeMillis())
 
+    @Query("UPDATE downloads SET isFavorite = :isFavorite, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setFavorite(id: String, isFavorite: Boolean, updatedAt: Long = System.currentTimeMillis())
+
     @Query("SELECT * FROM downloads WHERE status IN ('QUEUED', 'EXTRACTING', 'DOWNLOADING', 'MUXING') ORDER BY createdAt ASC")
     suspend fun findActiveDownloads(): List<DownloadEntity>
 

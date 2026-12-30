@@ -18,7 +18,10 @@ data class PlaybackState(
     val availableStreams: List<StreamInfo> = emptyList(),
     val activeStream: StreamInfo? = null,
     val sleepTimerEndEpochMs: Long? = null,
-    val sleepAtEndOfMedia: Boolean = false
+    val sleepAtEndOfMedia: Boolean = false,
+    val availableSubtitles: List<SubtitleTrack> = emptyList(),
+    val activeSubtitleTrack: SubtitleTrack? = null,
+    val activeSubtitleText: String? = null
 ) {
     val hasActiveItem: Boolean
         get() = currentItem != null

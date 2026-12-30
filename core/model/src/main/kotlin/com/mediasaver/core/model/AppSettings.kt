@@ -14,5 +14,8 @@ data class AppSettings(
     val saveDownloadHistory: Boolean = true,
     val autoDeleteTempFiles: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val languageCode: String = ""
+    val languageCode: String = "",
+    val nightScheduleEnabled: Boolean = false,
+    val nightStartHour: Int = 0,
+    val nightEndHour: Int = 6
 )

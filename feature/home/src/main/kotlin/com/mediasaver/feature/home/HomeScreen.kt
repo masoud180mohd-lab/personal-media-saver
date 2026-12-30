@@ -109,6 +109,7 @@ import com.mediasaver.core.model.MediaInfo
 import com.mediasaver.core.model.PlatformId
 import com.mediasaver.core.model.SearchFilter
 import com.mediasaver.core.model.StreamInfo
+import com.mediasaver.core.model.SubtitleTrack
 import com.mediasaver.core.model.formatPlaybackTime
 import com.mediasaver.core.ui.R as UiR
 import com.mediasaver.core.ui.components.AppSnackbar
@@ -136,7 +137,8 @@ fun HomeScreen(
         isVideo: Boolean,
         companionAudioUrl: String?,
         availableStreams: List<StreamInfo>,
-        activeStream: StreamInfo?
+        activeStream: StreamInfo?,
+        availableSubtitles: List<SubtitleTrack>
     ) -> Unit)? = null,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
@@ -206,7 +208,8 @@ fun HomeScreen(
                 req.isVideo,
                 req.companionAudioUrl,
                 req.availableStreams,
-                req.activeStream
+                req.activeStream,
+                req.availableSubtitles
             )
         }
         viewModel.consumePendingOnlinePlayback()

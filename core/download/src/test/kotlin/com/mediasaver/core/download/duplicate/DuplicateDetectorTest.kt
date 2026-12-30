@@ -182,6 +182,7 @@ class DuplicateDetectorTest {
             return items.firstOrNull { it.fileHash == fileHash && it.status == "COMPLETED" }
         }
         override suspend fun updateRetryCount(id: String, retryCount: Int, updatedAt: Long) {}
+        override suspend fun setFavorite(id: String, isFavorite: Boolean, updatedAt: Long) {}
         override suspend fun findActiveDownloads(): List<DownloadEntity> = items.filter { it.status in listOf("QUEUED", "EXTRACTING", "DOWNLOADING", "MUXING") }
         override suspend fun findPausedDownloads(): List<DownloadEntity> = items.filter { it.status == "PAUSED" }
         override suspend fun findFailedDownloads(): List<DownloadEntity> = items.filter { it.status == "FAILED" }

@@ -96,6 +96,16 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun updateNightSchedule(enabled: Boolean, startHour: Int, endHour: Int) {
+        viewModelScope.launch {
+            try {
+                updateSettingsUseCase.updateNightSchedule(enabled, startHour, endHour)
+            } catch (e: Exception) {
+                _userMessage.value = "Failed to update night schedule: ${e.localizedMessage}"
+            }
+        }
+    }
+
     fun resetToDefaults() {
         viewModelScope.launch {
             try {

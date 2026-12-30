@@ -20,6 +20,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -71,6 +72,7 @@ import com.mediasaver.core.ui.components.SettingsRow
 import com.mediasaver.core.ui.theme.CardShape
 import com.mediasaver.core.ui.theme.ChipShape
 import com.mediasaver.core.ui.theme.MediaSaverTheme
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -98,6 +100,9 @@ fun SettingsScreen(
         onUpdateWifiOnlyDownload = { viewModel.updateWifiOnlyDownload(it) },
         onUpdateMaxDownloadSizeMb = { viewModel.updateMaxDownloadSizeMb(it) },
         onUpdateLanguageCode = { viewModel.updateLanguageCode(it) },
+        onUpdateNightSchedule = { enabled, startHour, endHour ->
+            viewModel.updateNightSchedule(enabled, startHour, endHour)
+        },
         onResetToDefaults = { viewModel.resetToDefaults() },
     )
 }
@@ -113,6 +118,7 @@ fun SettingsScreenContent(
     onUpdateWifiOnlyDownload: (Boolean) -> Unit = {},
     onUpdateMaxDownloadSizeMb: (Int) -> Unit = {},
     onUpdateLanguageCode: (String) -> Unit = {},
+    onUpdateNightSchedule: (Boolean, Int, Int) -> Unit = { _, _, _ -> },
     onResetToDefaults: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -274,6 +280,70 @@ fun SettingsScreenContent(
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    // Night Download Schedule
+                    val currentWindow = formatNightWindow(
+                        uiState.settings.nightStartHour,
+                        uiState.settings.nightEndHour
+                    )
+                    SettingsRow(
+                        icon = Icons.Rounded.Bedtime,
+                        title = stringResource(UiR.string.settings_night_schedule_title),
+                        subtitle = stringResource(UiR.string.settings_night_schedule_subtitle, currentWindow),
+                        trailingContent = {
+                            Switch(
+                                checked = uiState.settings.nightScheduleEnabled,
+                                onCheckedChange = { enabled ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateNightSchedule(
+                                        enabled,
+                                        uiState.settings.nightStartHour,
+                                        uiState.settings.nightEndHour
+                                    )
+                                }
+                            )
+                        }
+                    )
+
+                    if (uiState.settings.nightScheduleEnabled) {
+                        val schedulePresets = listOf(
+                            Triple(0, 6, "00:00–06:00"),
+                            Triple(23, 5, "23:00–05:00"),
+                            Triple(1, 6, "01:00–06:00")
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            schedulePresets.forEach { (startHour, endHour, label) ->
+                                val isSelected = uiState.settings.nightStartHour == startHour &&
+                                    uiState.settings.nightEndHour == endHour
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdateNightSchedule(true, startHour, endHour)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    shape = ChipShape,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -428,6 +498,70 @@ fun SettingsScreenContent(
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    // Night Download Schedule
+                    val currentWindow = formatNightWindow(
+                        uiState.settings.nightStartHour,
+                        uiState.settings.nightEndHour
+                    )
+                    SettingsRow(
+                        icon = Icons.Rounded.Bedtime,
+                        title = stringResource(UiR.string.settings_night_schedule_title),
+                        subtitle = stringResource(UiR.string.settings_night_schedule_subtitle, currentWindow),
+                        trailingContent = {
+                            Switch(
+                                checked = uiState.settings.nightScheduleEnabled,
+                                onCheckedChange = { enabled ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateNightSchedule(
+                                        enabled,
+                                        uiState.settings.nightStartHour,
+                                        uiState.settings.nightEndHour
+                                    )
+                                }
+                            )
+                        }
+                    )
+
+                    if (uiState.settings.nightScheduleEnabled) {
+                        val schedulePresets = listOf(
+                            Triple(0, 6, "00:00–06:00"),
+                            Triple(23, 5, "23:00–05:00"),
+                            Triple(1, 6, "01:00–06:00")
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            schedulePresets.forEach { (startHour, endHour, label) ->
+                                val isSelected = uiState.settings.nightStartHour == startHour &&
+                                    uiState.settings.nightEndHour == endHour
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdateNightSchedule(true, startHour, endHour)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    shape = ChipShape,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -498,6 +632,9 @@ private fun formatMaxDownloadSize(maxSizeMb: Int): String = when {
     maxSizeMb >= 1024 && maxSizeMb % 1024 == 0 -> "${maxSizeMb / 1024} GB"
     else -> "$maxSizeMb MB"
 }
+
+private fun formatNightWindow(startHour: Int, endHour: Int): String =
+    String.format(Locale.US, "%02d:00–%02d:00", startHour.mod(24), endHour.mod(24))
 
 @Composable
 private fun ThemePillOption(

@@ -9,10 +9,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mediasaver.core.model.DownloadStatus
 import com.mediasaver.core.model.DownloadTask
+import com.mediasaver.core.model.HistoryMediaTypeFilter
 import com.mediasaver.core.model.PlatformId
+import com.mediasaver.core.model.UserPlaylist
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -21,7 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [33])
+@Config(sdk = [33], qualifiers = "w411dp-h915dp")
 class HistoryUiTest {
 
     @get:Rule
@@ -268,5 +271,138 @@ class HistoryUiTest {
                 baseTask.copy(mimeType = null, selectedFormat = "bin", filePath = "/tmp/unknown.bin")
             )
         )
+    }
+
+    @Test
+    fun `HistoryScreenContent supports favorites filter, playlists, tools menu, and multi-select bar`() {
+        val favVideo = DownloadTask(
+            id = "v1",
+            url = "https://youtube.com/watch?v=v1",
+            platform = PlatformId.YOUTUBE,
+            mediaId = "v1",
+            title = "Favorite Lecture",
+            status = DownloadStatus.COMPLETED,
+            filePath = "content://media/external_primary/video/media/10",
+            mimeType = "video/mp4",
+            isFavorite = true
+        )
+        val audioItem = DownloadTask(
+            id = "a1",
+            url = "https://youtube.com/watch?v=a1",
+            platform = PlatformId.YOUTUBE,
+            mediaId = "a1",
+            title = "Audio Track",
+            status = DownloadStatus.COMPLETED,
+            filePath = "content://media/external_primary/audio/media/11",
+            mimeType = "audio/mp4"
+        )
+        val playlist = UserPlaylist(id = "pl1", name = "Lectures", itemCount = 1)
+        var favoriteToggled: DownloadTask? = null
+        var extractedTask: DownloadTask? = null
+        var splitPair: Pair<DownloadTask, Int>? = null
+        var playlistCreated: String? = null
+        var clearedSelection = false
+
+        composeTestRule.setContent {
+            HistoryScreenContent(
+                uiState = HistoryUiState(
+                    completedItems = listOf(favVideo, audioItem),
+                    playlists = listOf(playlist),
+                    mediaTypeFilter = HistoryMediaTypeFilter.FAVORITES
+                ),
+                snackbarHostState = SnackbarHostState(),
+                onClearAll = {},
+                onOpenMedia = {},
+                onShareMedia = {},
+                onDeleteMedia = {},
+                onConfirmDelete = {},
+                onCancelDelete = {},
+                onConfirmClearAll = {},
+                onCancelClearAll = {},
+                onToggleFavorite = { favoriteToggled = it },
+                onCreatePlaylist = { playlistCreated = it },
+                onExtractAudio = { extractedTask = it },
+                onSplitStatus = { task, sec -> splitPair = task to sec },
+                onClearSelection = { clearedSelection = true }
+            )
+        }
+
+        // Favorites filter hides non-favorite audio item
+        composeTestRule.onNodeWithText("Favorite Lecture").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Audio Track").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Lectures (1)").assertIsDisplayed()
+
+        // Heart toggle
+        composeTestRule.onNodeWithContentDescription("Favorite").performClick()
+        assertEquals("v1", favoriteToggled?.id)
+
+        // Video tool overflow menu items
+        composeTestRule.onNodeWithContentDescription("Options").performClick()
+        composeTestRule.onNodeWithText("Extract Audio").assertIsDisplayed().performClick()
+        assertEquals("v1", extractedTask?.id)
+
+        composeTestRule.onNodeWithContentDescription("Options").performClick()
+        composeTestRule.onNodeWithText("Split for Status (30s)").assertIsDisplayed().performClick()
+        assertEquals("v1" to 30, splitPair?.let { it.first.id to it.second })
+        assertEquals(null, playlistCreated)
+        assertEquals(false, clearedSelection)
+    }
+
+    @Test
+    fun `CreatePlaylistDialogContent trims input and invokes onCreate`() {
+        var playlistCreated: String? = null
+        composeTestRule.setContent {
+            CreatePlaylistDialogContent(
+                onDismiss = {},
+                onCreate = { playlistCreated = it }
+            )
+        }
+
+        composeTestRule.onNodeWithText("New Playlist").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Playlist name").assertIsDisplayed().performTextInput("  Lectures  ")
+        composeTestRule.onNodeWithText("Create").performClick()
+        assertEquals("Lectures", playlistCreated)
+    }
+
+    @Test
+    fun `HistoryScreenContent displays multi-select bar and tool progress dialog`() {
+        val task = DownloadTask(
+            id = "s1",
+            url = "https://youtube.com/watch?v=s1",
+            platform = PlatformId.YOUTUBE,
+            mediaId = "s1",
+            title = "Selected Video",
+            status = DownloadStatus.COMPLETED,
+            filePath = "content://media/external_primary/video/media/15",
+            mimeType = "video/mp4"
+        )
+        var toolCancelled = false
+
+        composeTestRule.setContent {
+            HistoryScreenContent(
+                uiState = HistoryUiState(
+                    completedItems = listOf(task),
+                    selectedIds = setOf("s1"),
+                    toolProgressLabel = "Splitting video clips...",
+                    toolProgressPercent = 45
+                ),
+                snackbarHostState = SnackbarHostState(),
+                onClearAll = {},
+                onOpenMedia = {},
+                onShareMedia = {},
+                onDeleteMedia = {},
+                onConfirmDelete = {},
+                onCancelDelete = {},
+                onConfirmClearAll = {},
+                onCancelClearAll = {},
+                onCancelToolJob = { toolCancelled = true }
+            )
+        }
+
+        composeTestRule.onNodeWithText("1 selected").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Splitting video clips...").assertIsDisplayed()
+        composeTestRule.onNodeWithText("45%").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Cancel").performClick()
+        assertTrue(toolCancelled)
     }
 }

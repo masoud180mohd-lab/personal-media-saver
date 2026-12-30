@@ -21,6 +21,7 @@ interface DownloadRepository {
     suspend fun cancelAll()
     suspend fun retry(downloadId: String)
     suspend fun retryAllFailed()
+    suspend fun startScheduledNow() {}
     suspend fun delete(downloadId: String)
     suspend fun delete(downloadId: String, deleteFile: Boolean): Boolean {
         delete(downloadId)

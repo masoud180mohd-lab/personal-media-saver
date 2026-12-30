@@ -276,4 +276,41 @@
     <string name="quick_share_items_count">Vipengee %1$d</string>
     <string name="quick_share_videos_count">Video %1$d</string>
     <string name="quick_share_queued_toast">Upakuaji umeanza nyuma ya mfumo</string>
+
+    <string name="history_extract_audio">Toa Sauti</string>
+    <string name="history_split_status_30">Gawa kwa Status (sek 30)</string>
+    <string name="history_split_status_60">Gawa kwa Status (sek 60)</string>
+    <string name="history_tool_extracting">Inatoa sauti...</string>
+    <string name="history_tool_splitting">Inagawa vipande vya video...</string>
+    <string name="history_tool_audio_done">Sauti imetolewa na kuhifadhiwa</string>
+    <string name="history_tool_split_done">Vipande %1$d vya status vimehifadhiwa</string>
+    <string name="history_filter_favorites">Vipendwa</string>
+    <string name="history_filter_video">Video</string>
+    <string name="history_filter_audio">Sauti</string>
+    <string name="history_filter_image">Picha</string>
+    <string name="history_sort_newest">Mpya zaidi</string>
+    <string name="history_sort_oldest">Za zamani</string>
+    <string name="history_sort_largest">Kubwa zaidi</string>
+    <string name="history_sort_title">Jina A–Z</string>
+    <string name="history_favorite">Kipendwa</string>
+    <string name="history_playlists">Playlists</string>
+    <string name="history_new_playlist">Playlist Mpya</string>
+    <string name="history_playlist_name_hint">Jina la playlist</string>
+    <string name="history_add_to_playlist">Ongeza kwenye Playlist</string>
+    <string name="history_selected_items">%1$d zimechaguliwa</string>
+    <string name="history_play_playlist">Cheza</string>
+    <string name="history_no_playlists">Bado hakuna playlist. Unda moja kupanga faili zako.</string>
+    <string name="history_create">Unda</string>
+    <string name="history_share_selected">Shiriki</string>
+    <string name="history_delete_selected">Futa</string>
+
+    <string name="player_subtitles_cc">CC</string>
+    <string name="player_subtitles_title">Manukuu</string>
+    <string name="player_subtitles_off">Zima</string>
+    <string name="player_subtitles_auto">%1$s (Otomatiki)</string>
+
+    <string name="settings_night_schedule_title">Ratiba ya Kupakua Usiku</string>
+    <string name="settings_night_schedule_subtitle">Subirisha upakuaji mpya hadi %1$s</string>
+    <string name="downloads_waiting_night_schedule">Inasubiri ratiba ya usiku (%1$s)</string>
+    <string name="downloads_start_now">Anza Sasa</string>
 </resources>

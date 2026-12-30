@@ -309,7 +309,8 @@ class HomeViewModel @Inject constructor(
                     isVideo = plan.isVideo,
                     companionAudioUrl = plan.companionAudio?.url,
                     availableStreams = state.availableStreams,
-                    activeStream = stream
+                    activeStream = stream,
+                    availableSubtitles = media.subtitles
                 ),
                 errorMessage = null
             )

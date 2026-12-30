@@ -37,15 +37,19 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import coil.imageLoader
 import coil.request.ImageRequest
+import com.mediasaver.core.common.WebVttSrtParser
 import com.mediasaver.core.model.DownloadTask
 import com.mediasaver.core.model.PlatformId
 import com.mediasaver.core.model.PlaybackState
 import com.mediasaver.core.model.SUPPORTED_PLAYBACK_SPEEDS
 import com.mediasaver.core.model.StreamInfo
+import com.mediasaver.core.model.SubtitleCue
+import com.mediasaver.core.model.SubtitleTrack
 import com.mediasaver.core.model.companionAudio
 import com.mediasaver.core.ui.R as UiR
 import com.mediasaver.core.ui.util.extractEmbeddedAudioCoverBytesSync
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,7 +63,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -96,6 +102,9 @@ class InAppPlaybackController @Inject constructor(
     private var progressJob: Job? = null
     private var coverArtJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var subtitleFetchJob: Job? = null
+    @Volatile
+    private var activeSubtitleCues: List<SubtitleCue> = emptyList()
     private var lastPersistedAtMs = 0L
     private var hasAudioFocus = false
     private var noisyReceiverRegistered = false
@@ -155,7 +164,8 @@ class InAppPlaybackController @Inject constructor(
         isVideo: Boolean,
         companionAudioUrl: String? = null,
         availableStreams: List<StreamInfo> = emptyList(),
-        activeStream: StreamInfo? = null
+        activeStream: StreamInfo? = null,
+        availableSubtitles: List<SubtitleTrack> = emptyList()
     ) {
         val path = task.filePath?.takeIf { it.isNotBlank() }
         if (path == null) {
@@ -189,6 +199,9 @@ class InAppPlaybackController @Inject constructor(
 
         saveCurrentPositionNow()
         releasePlayer()
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = null
+        activeSubtitleCues = emptyList()
 
         val isRemoteStream = isHttpsUrl(path)
         val effectiveQueue = if (queue.any { it.id == task.id }) queue else listOf(task) + queue
@@ -213,7 +226,8 @@ class InAppPlaybackController @Inject constructor(
             availableStreams = availableStreams,
             activeStream = activeStream,
             sleepTimerEndEpochMs = current.sleepTimerEndEpochMs,
-            sleepAtEndOfMedia = current.sleepAtEndOfMedia
+            sleepAtEndOfMedia = current.sleepAtEndOfMedia,
+            availableSubtitles = availableSubtitles
         )
 
         if (!isVideo) {
@@ -509,6 +523,62 @@ class InAppPlaybackController @Inject constructor(
         updateMediaSessionState()
     }
 
+    fun selectSubtitleTrack(track: SubtitleTrack?) {
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = null
+        activeSubtitleCues = emptyList()
+        if (track == null || !isHttpsUrl(track.url)) {
+            _state.update { it.copy(activeSubtitleTrack = null, activeSubtitleText = null) }
+            return
+        }
+        _state.update { it.copy(activeSubtitleTrack = track, activeSubtitleText = null) }
+        subtitleFetchJob = scope.launch {
+            val fetchResult: Result<List<SubtitleCue>> = withContext(Dispatchers.IO) {
+                runCatching {
+                    val request = Request.Builder()
+                        .url(track.url)
+                        .header("Accept", "text/vtt, text/plain, */*")
+                        .build()
+                    okHttpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            throw IOException("HTTP ${response.code}")
+                        }
+                        val body = response.body ?: throw IOException("Empty subtitle body")
+                        if (body.source().request(MAX_SUBTITLE_BYTES + 1L)) {
+                            throw IOException("Subtitle too large")
+                        }
+                        WebVttSrtParser.parse(body.string())
+                    }
+                }
+            }
+            fetchResult.exceptionOrNull()?.let { error ->
+                if (error is CancellationException) throw error
+            }
+            if (_state.value.activeSubtitleTrack?.url == track.url) {
+                fetchResult
+                    .onSuccess { cues ->
+                        activeSubtitleCues = cues
+                        updateActiveSubtitleForPosition(currentPlayerPositionMs())
+                    }
+                    .onFailure {
+                        activeSubtitleCues = emptyList()
+                        _state.update { it.copy(activeSubtitleTrack = null, activeSubtitleText = null) }
+                    }
+            }
+        }
+    }
+
+    private fun updateActiveSubtitleForPosition(positionMs: Long) {
+        val nextText = if (activeSubtitleCues.isEmpty()) {
+            null
+        } else {
+            WebVttSrtParser.findActiveCue(activeSubtitleCues, positionMs)?.text
+        }
+        if (_state.value.activeSubtitleText != nextText) {
+            _state.update { it.copy(activeSubtitleText = nextText) }
+        }
+    }
+
     fun setSleepTimerMinutes(minutes: Int) {
         if (minutes <= 0) {
             cancelSleepTimer()
@@ -579,7 +649,8 @@ class InAppPlaybackController @Inject constructor(
                 isVideo = current.isVideo,
                 companionAudioUrl = activeCompanionAudioUrl,
                 availableStreams = current.availableStreams,
-                activeStream = current.activeStream
+                activeStream = current.activeStream,
+                availableSubtitles = current.availableSubtitles
             )
         }
     }
@@ -591,6 +662,7 @@ class InAppPlaybackController @Inject constructor(
         val clamped = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
         player.seekTo(clamped)
         _state.update { it.copy(positionMs = clamped) }
+        updateActiveSubtitleForPosition(clamped)
         if (!activeIsRemote) {
             _state.value.currentItem?.let { positionStore.savePositionMs(it.id, clamped, duration) }
         }
@@ -644,6 +716,9 @@ class InAppPlaybackController @Inject constructor(
     fun stop() {
         saveCurrentPositionNow()
         cancelSleepTimer()
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = null
+        activeSubtitleCues = emptyList()
         coverArtJob?.cancel()
         _coverArt.value = null
         releasePlayer()
@@ -713,6 +788,7 @@ class InAppPlaybackController @Inject constructor(
                             isPlaying = player.isPlaying
                         )
                     }
+                    updateActiveSubtitleForPosition(pos)
                     val now = System.currentTimeMillis()
                     if (!activeIsRemote && now - lastPersistedAtMs >= POSITION_SAVE_INTERVAL_MS) {
                         lastPersistedAtMs = now
@@ -878,6 +954,7 @@ class InAppPlaybackController @Inject constructor(
         private const val TAG = "InAppPlayback"
         private const val POSITION_SAVE_INTERVAL_MS = 5_000L
         private const val MAX_COVER_ART_PX = 512
+        private const val MAX_SUBTITLE_BYTES = 2L * 1024L * 1024L
 
         internal fun isHttpsUrl(url: String): Boolean = url.startsWith("https://", ignoreCase = true)
 

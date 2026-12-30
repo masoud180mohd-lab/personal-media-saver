@@ -23,18 +23,30 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -52,18 +64,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.mediasaver.core.model.DownloadTask
+import com.mediasaver.core.model.HistoryMediaTypeFilter
+import com.mediasaver.core.model.HistorySortOrder
 import com.mediasaver.core.model.PlatformId
+import com.mediasaver.core.model.UserPlaylist
 import com.mediasaver.core.ui.R as UiR
 import com.mediasaver.core.ui.components.AppSnackbar
 import com.mediasaver.core.ui.components.EmptyState
@@ -102,24 +118,20 @@ fun HistoryScreen(
         onOpenMedia = { task ->
             val path = task.filePath
             val mime = path?.takeIf { it.isNotBlank() }?.let { rawPath ->
-                val uri = if (rawPath.startsWith("content://") || rawPath.startsWith("file://")) {
-                    Uri.parse(rawPath)
-                } else {
-                    Uri.fromFile(File(rawPath))
-                }
+                val uri = toMediaUri(rawPath)
                 resolveMediaMimeType(context, uri, task)
             }
             val isAudio = mime?.startsWith("audio/") == true
             val isVideo = mime?.startsWith("video/") == true
             if (onPlayInApp != null && !path.isNullOrBlank() && (isAudio || isVideo)) {
-                val siblingQueue = uiState.completedItems.filter { candidate ->
+                val baseQueue = if (uiState.activePlaylistId != null && uiState.activePlaylistDownloadIds.isNotEmpty()) {
+                    uiState.completedItems.filter { it.id in uiState.activePlaylistDownloadIds }
+                } else {
+                    uiState.completedItems
+                }
+                val siblingQueue = baseQueue.filter { candidate ->
                     val cPath = candidate.filePath?.takeIf { it.isNotBlank() } ?: return@filter false
-                    val cUri = if (cPath.startsWith("content://") || cPath.startsWith("file://")) {
-                        Uri.parse(cPath)
-                    } else {
-                        Uri.fromFile(File(cPath))
-                    }
-                    val cMime = resolveMediaMimeType(context, cUri, candidate)
+                    val cMime = resolveMediaMimeType(context, toMediaUri(cPath), candidate)
                     if (isAudio) cMime.startsWith("audio/") else cMime.startsWith("video/")
                 }.ifEmpty { listOf(task) }
                 onPlayInApp(task, siblingQueue, isVideo)
@@ -133,7 +145,34 @@ fun HistoryScreen(
         onConfirmDelete = { viewModel.confirmDeleteItem() },
         onCancelDelete = { viewModel.requestDeleteItem(null) },
         onConfirmClearAll = { viewModel.confirmClearAll() },
-        onCancelClearAll = { viewModel.showClearAllDialog(false) }
+        onCancelClearAll = { viewModel.showClearAllDialog(false) },
+        onToggleFavorite = { viewModel.toggleFavorite(it) },
+        onSetMediaTypeFilter = { viewModel.setMediaTypeFilter(it) },
+        onSetSortOrder = { viewModel.setSortOrder(it) },
+        onSelectPlaylist = { viewModel.selectPlaylist(it) },
+        onCreatePlaylist = { viewModel.createPlaylist(it) },
+        onDeletePlaylist = { viewModel.deletePlaylist(it) },
+        onAddToPlaylist = { playlistId, downloadId -> viewModel.addToPlaylist(playlistId, downloadId) },
+        onPlayPlaylist = { items ->
+            val playable = items.filter { candidate ->
+                val p = candidate.filePath?.takeIf { it.isNotBlank() } ?: return@filter false
+                val m = resolveMediaMimeType(context, toMediaUri(p), candidate)
+                m.startsWith("audio/") || m.startsWith("video/")
+            }
+            val first = playable.firstOrNull()
+            if (first != null && onPlayInApp != null) {
+                val firstMime = resolveMediaMimeType(context, toMediaUri(first.filePath!!), first)
+                onPlayInApp(first, playable, firstMime.startsWith("video/"))
+            }
+        },
+        onToggleSelect = { viewModel.toggleSelection(it) },
+        onClearSelection = { viewModel.clearSelection() },
+        onDeleteSelected = { deleteFile -> viewModel.deleteSelected(deleteFile) },
+        onAddSelectedToPlaylist = { playlistId -> viewModel.addSelectedToPlaylist(playlistId) },
+        onShareSelected = { items -> shareMultipleMedia(context, items) },
+        onExtractAudio = { viewModel.extractAudio(it) },
+        onSplitStatus = { task, clipSeconds -> viewModel.splitVideoForStatus(task, clipSeconds) },
+        onCancelToolJob = { viewModel.cancelActiveToolJob() }
     )
 }
 
@@ -150,37 +189,92 @@ fun HistoryScreenContent(
     onConfirmDelete: () -> Unit,
     onCancelDelete: () -> Unit,
     onConfirmClearAll: () -> Unit,
-    onCancelClearAll: () -> Unit
+    onCancelClearAll: () -> Unit,
+    onToggleFavorite: (DownloadTask) -> Unit = {},
+    onSetMediaTypeFilter: (HistoryMediaTypeFilter) -> Unit = {},
+    onSetSortOrder: (HistorySortOrder) -> Unit = {},
+    onSelectPlaylist: (String?) -> Unit = {},
+    onCreatePlaylist: (String) -> Unit = {},
+    onDeletePlaylist: (String) -> Unit = {},
+    onAddToPlaylist: (playlistId: String, downloadId: String) -> Unit = { _, _ -> },
+    onPlayPlaylist: (List<DownloadTask>) -> Unit = {},
+    onToggleSelect: (String) -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onDeleteSelected: (Boolean) -> Unit = {},
+    onAddSelectedToPlaylist: (String) -> Unit = {},
+    onShareSelected: (List<DownloadTask>) -> Unit = {},
+    onExtractAudio: (DownloadTask) -> Unit = {},
+    onSplitStatus: (DownloadTask, Int) -> Unit = { _, _ -> },
+    onCancelToolJob: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedPlatform by remember { mutableStateOf<PlatformId?>(null) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var playlistTargetDownloadId by remember { mutableStateOf<String?>(null) }
+    var showBulkAddToPlaylistDialog by remember { mutableStateOf(false) }
+    var showBulkDeleteDialog by remember { mutableStateOf(false) }
+    var bulkDeleteFile by remember { mutableStateOf(false) }
 
     val haptic = LocalHapticFeedback.current
 
-    // Filter items according to search query and platform selection
-    val filteredItems = remember(uiState.completedItems, searchQuery, selectedPlatform) {
-        uiState.completedItems.filter { item ->
+    // Filter and sort items
+    val filteredItems = remember(
+        uiState.completedItems,
+        searchQuery,
+        selectedPlatform,
+        uiState.activePlaylistId,
+        uiState.activePlaylistDownloadIds,
+        uiState.mediaTypeFilter,
+        uiState.sortOrder
+    ) {
+        val filtered = uiState.completedItems.filter { item ->
+            val matchesPlaylist = uiState.activePlaylistId == null ||
+                item.id in uiState.activePlaylistDownloadIds
             val matchesPlatform = selectedPlatform == null || item.platform == selectedPlatform
+            val matchesType = when (uiState.mediaTypeFilter) {
+                HistoryMediaTypeFilter.ALL -> true
+                HistoryMediaTypeFilter.FAVORITES -> item.isFavorite
+                HistoryMediaTypeFilter.VIDEO,
+                HistoryMediaTypeFilter.AUDIO,
+                HistoryMediaTypeFilter.IMAGE -> inferMediaCategory(item) == uiState.mediaTypeFilter
+            }
             val matchesSearch = searchQuery.isBlank() ||
                 (item.title?.contains(searchQuery, ignoreCase = true) == true) ||
                 (item.url.contains(searchQuery, ignoreCase = true))
-            matchesPlatform && matchesSearch
+            matchesPlaylist && matchesPlatform && matchesType && matchesSearch
+        }
+        when (uiState.sortOrder) {
+            HistorySortOrder.NEWEST -> filtered.sortedByDescending { it.completedAt ?: it.createdAt }
+            HistorySortOrder.OLDEST -> filtered.sortedBy { it.completedAt ?: it.createdAt }
+            HistorySortOrder.LARGEST -> filtered.sortedByDescending {
+                it.totalBytes?.takeIf { bytes -> bytes > 0L } ?: it.downloadedBytes.coerceAtLeast(0L)
+            }
+            HistorySortOrder.TITLE_AZ -> filtered.sortedBy { (it.title ?: "").lowercase(Locale.getDefault()) }
         }
     }
+
+    val useDayGrouping = uiState.sortOrder == HistorySortOrder.NEWEST ||
+        uiState.sortOrder == HistorySortOrder.OLDEST
 
     val todayLabel = stringResource(UiR.string.history_today)
     val yesterdayLabel = stringResource(UiR.string.history_yesterday)
     val earlierLabel = stringResource(UiR.string.history_earlier)
 
-    // Group items by day (Today, Yesterday, Date)
-    val groupedItems = remember(filteredItems, todayLabel, yesterdayLabel, earlierLabel) {
+    val groupedItems = remember(filteredItems, useDayGrouping, todayLabel, yesterdayLabel, earlierLabel) {
         val groups = linkedMapOf<String, MutableList<DownloadTask>>()
-        filteredItems.forEach { task ->
-            val timestamp = task.completedAt ?: task.createdAt
-            val dayHeader = getDayHeader(timestamp, todayLabel, yesterdayLabel, earlierLabel)
-            groups.getOrPut(dayHeader) { mutableListOf() }.add(task)
+        if (useDayGrouping) {
+            filteredItems.forEach { task ->
+                val timestamp = task.completedAt ?: task.createdAt
+                val dayHeader = getDayHeader(timestamp, todayLabel, yesterdayLabel, earlierLabel)
+                groups.getOrPut(dayHeader) { mutableListOf() }.add(task)
+            }
         }
         groups
+    }
+
+    val activePlaylist = remember(uiState.playlists, uiState.activePlaylistId) {
+        uiState.playlists.firstOrNull { it.id == uiState.activePlaylistId }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -189,35 +283,101 @@ fun HistoryScreenContent(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 16.dp)
         ) {
-            // Screen Header: Title + Clear All button
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = stringResource(UiR.string.history_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(UiR.string.history_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                if (uiState.completedItems.isNotEmpty()) {
-                    IconButton(onClick = onClearAll) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteSweep,
-                            contentDescription = stringResource(UiR.string.history_clear_all),
-                            tint = MaterialTheme.colorScheme.error
+            // Header or Multi-Select Action Bar
+            if (uiState.isSelectionMode) {
+                Surface(
+                    shape = CardShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onClearSelection) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(UiR.string.common_cancel),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Text(
+                            text = stringResource(UiR.string.history_selected_items, uiState.selectedIds.size),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        IconButton(
+                            onClick = {
+                                val selectedItems = uiState.completedItems.filter { it.id in uiState.selectedIds }
+                                onShareSelected(selectedItems)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = stringResource(UiR.string.history_share_selected),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        IconButton(onClick = { showBulkAddToPlaylistDialog = true }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                contentDescription = stringResource(UiR.string.history_add_to_playlist),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                bulkDeleteFile = false
+                                showBulkDeleteDialog = true
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = stringResource(UiR.string.history_delete_selected),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Screen Header: Title + Clear All button
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(UiR.string.history_title),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(UiR.string.history_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (uiState.completedItems.isNotEmpty()) {
+                        IconButton(onClick = onClearAll) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = stringResource(UiR.string.history_clear_all),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
@@ -274,7 +434,7 @@ fun HistoryScreenContent(
                                 uiState.totalItemCount,
                                 formatStorageBytes(uiState.totalStorageBytes)
                             ),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -323,9 +483,195 @@ fun HistoryScreenContent(
                     )
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Horizontal platform FilterChips: All, YouTube, TikTok, WhatsApp, Instagram
+                // Media Type Filter Chips + Sort dropdown
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val typeFilters = listOf(
+                        HistoryMediaTypeFilter.ALL to stringResource(UiR.string.history_all),
+                        HistoryMediaTypeFilter.FAVORITES to stringResource(UiR.string.history_filter_favorites),
+                        HistoryMediaTypeFilter.VIDEO to stringResource(UiR.string.history_filter_video),
+                        HistoryMediaTypeFilter.AUDIO to stringResource(UiR.string.history_filter_audio),
+                        HistoryMediaTypeFilter.IMAGE to stringResource(UiR.string.history_filter_image)
+                    )
+                    typeFilters.forEach { (filter, label) ->
+                        val isSelected = uiState.mediaTypeFilter == filter
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSetMediaTypeFilter(filter) },
+                            leadingIcon = if (filter == HistoryMediaTypeFilter.FAVORITES) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Favorite,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            shape = ChipShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                labelColor = MaterialTheme.colorScheme.onSurface,
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        )
+                    }
+
+                    Box {
+                        val sortLabel = when (uiState.sortOrder) {
+                            HistorySortOrder.NEWEST -> stringResource(UiR.string.history_sort_newest)
+                            HistorySortOrder.OLDEST -> stringResource(UiR.string.history_sort_oldest)
+                            HistorySortOrder.LARGEST -> stringResource(UiR.string.history_sort_largest)
+                            HistorySortOrder.TITLE_AZ -> stringResource(UiR.string.history_sort_title)
+                        }
+                        FilterChip(
+                            selected = uiState.sortOrder != HistorySortOrder.NEWEST,
+                            onClick = { showSortMenu = true },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = sortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            },
+                            shape = ChipShape
+                        )
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false }
+                        ) {
+                            listOf(
+                                HistorySortOrder.NEWEST to UiR.string.history_sort_newest,
+                                HistorySortOrder.OLDEST to UiR.string.history_sort_oldest,
+                                HistorySortOrder.LARGEST to UiR.string.history_sort_largest,
+                                HistorySortOrder.TITLE_AZ to UiR.string.history_sort_title
+                            ).forEach { (order, resId) ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(resId)) },
+                                    onClick = {
+                                        showSortMenu = false
+                                        onSetSortOrder(order)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Playlists horizontal bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { showCreatePlaylistDialog = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(UiR.string.history_new_playlist),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        shape = ChipShape
+                    )
+                    uiState.playlists.forEach { playlist ->
+                        val isSelected = uiState.activePlaylistId == playlist.id
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSelectPlaylist(playlist.id) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = "${playlist.name} (${playlist.itemCount})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            shape = ChipShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        )
+                    }
+                    if (activePlaylist != null) {
+                        if (filteredItems.isNotEmpty()) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { onPlayPlaylist(filteredItems) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(UiR.string.history_play_playlist),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                shape = ChipShape
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDeletePlaylist(activePlaylist.id) },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = stringResource(UiR.string.history_delete),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Horizontal platform FilterChips
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -374,9 +720,9 @@ fun HistoryScreenContent(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // List of HistoryRow grouped by day headers
+                // List of HistoryRow
                 if (filteredItems.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -395,26 +741,65 @@ fun HistoryScreenContent(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        groupedItems.forEach { (dayHeader, itemsInDay) ->
-                            item(key = "header_$dayHeader") {
-                                Text(
-                                    text = dayHeader,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(top = 10.dp, bottom = 4.dp, start = 4.dp)
-                                )
+                        if (useDayGrouping) {
+                            groupedItems.forEach { (dayHeader, itemsInDay) ->
+                                item(key = "header_$dayHeader") {
+                                    Text(
+                                        text = dayHeader,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp, start = 4.dp)
+                                    )
+                                }
+                                items(
+                                    items = itemsInDay,
+                                    key = { it.id }
+                                ) { item ->
+                                    val isLocalVideo = isLocalVideoTask(item)
+                                    HistoryRow(
+                                        task = item,
+                                        onOpen = { onOpenMedia(item) },
+                                        onShare = { onShareMedia(item) },
+                                        onDelete = { onDeleteMedia(item) },
+                                        onToggleFavorite = { onToggleFavorite(item) },
+                                        onAddToPlaylist = { playlistTargetDownloadId = item.id },
+                                        onExtractAudio = { onExtractAudio(item) },
+                                        onSplitStatus = { clipSec -> onSplitStatus(item, clipSec) },
+                                        showVideoTools = isLocalVideo,
+                                        isSelectionMode = uiState.isSelectionMode,
+                                        isSelected = item.id in uiState.selectedIds,
+                                        onToggleSelect = { onToggleSelect(item.id) },
+                                        onLongPress = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onToggleSelect(item.id)
+                                        }
+                                    )
+                                }
                             }
-
+                        } else {
                             items(
-                                items = itemsInDay,
+                                items = filteredItems,
                                 key = { it.id }
                             ) { item ->
+                                val isLocalVideo = isLocalVideoTask(item)
                                 HistoryRow(
                                     task = item,
                                     onOpen = { onOpenMedia(item) },
                                     onShare = { onShareMedia(item) },
-                                    onDelete = { onDeleteMedia(item) }
+                                    onDelete = { onDeleteMedia(item) },
+                                    onToggleFavorite = { onToggleFavorite(item) },
+                                    onAddToPlaylist = { playlistTargetDownloadId = item.id },
+                                    onExtractAudio = { onExtractAudio(item) },
+                                    onSplitStatus = { clipSec -> onSplitStatus(item, clipSec) },
+                                    showVideoTools = isLocalVideo,
+                                    isSelectionMode = uiState.isSelectionMode,
+                                    isSelected = item.id in uiState.selectedIds,
+                                    onToggleSelect = { onToggleSelect(item.id) },
+                                    onLongPress = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onToggleSelect(item.id)
+                                    }
                                 )
                             }
                         }
@@ -498,6 +883,60 @@ fun HistoryScreenContent(
         )
     }
 
+    // Confirm Bulk Delete Dialog
+    if (showBulkDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showBulkDeleteDialog = false },
+            shape = CardShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = {
+                Text(
+                    text = stringResource(UiR.string.history_delete_dialog_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = stringResource(UiR.string.history_selected_items, uiState.selectedIds.size),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { bulkDeleteFile = !bulkDeleteFile },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = bulkDeleteFile,
+                            onCheckedChange = { bulkDeleteFile = it }
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(UiR.string.history_delete_also_file),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    showBulkDeleteDialog = false
+                    onDeleteSelected(bulkDeleteFile)
+                }) {
+                    Text(stringResource(UiR.string.history_delete), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkDeleteDialog = false }) {
+                    Text(stringResource(UiR.string.common_cancel))
+                }
+            }
+        )
+    }
+
     // Confirm Clear All Dialog
     if (uiState.showClearAllDialog) {
         AlertDialog(
@@ -532,7 +971,266 @@ fun HistoryScreenContent(
             }
         )
     }
+
+    // Create Playlist Dialog
+    if (showCreatePlaylistDialog) {
+        CreatePlaylistDialog(
+            onDismiss = { showCreatePlaylistDialog = false },
+            onCreate = { name ->
+                showCreatePlaylistDialog = false
+                onCreatePlaylist(name)
+            }
+        )
+    }
+
+    // Add Single Item to Playlist Dialog
+    playlistTargetDownloadId?.let { targetId ->
+        AddToPlaylistDialog(
+            playlists = uiState.playlists,
+            onDismiss = { playlistTargetDownloadId = null },
+            onSelectPlaylist = { playlistId ->
+                playlistTargetDownloadId = null
+                onAddToPlaylist(playlistId, targetId)
+            },
+            onRequestNewPlaylist = {
+                playlistTargetDownloadId = null
+                showCreatePlaylistDialog = true
+            }
+        )
+    }
+
+    // Add Selected Items to Playlist Dialog
+    if (showBulkAddToPlaylistDialog) {
+        AddToPlaylistDialog(
+            playlists = uiState.playlists,
+            onDismiss = { showBulkAddToPlaylistDialog = false },
+            onSelectPlaylist = { playlistId ->
+                showBulkAddToPlaylistDialog = false
+                onAddSelectedToPlaylist(playlistId)
+            },
+            onRequestNewPlaylist = {
+                showBulkAddToPlaylistDialog = false
+                showCreatePlaylistDialog = true
+            }
+        )
+    }
+
+    // Offline Studio Progress Dialog
+    uiState.toolProgressLabel?.let { label ->
+        AlertDialog(
+            onDismissRequest = {},
+            shape = CardShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val pct = uiState.toolProgressPercent
+                    if (pct != null && pct in 0..100) {
+                        LinearProgressIndicator(
+                            progress = { pct / 100f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "$pct%",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = onCancelToolJob) {
+                    Text(stringResource(UiR.string.common_cancel))
+                }
+            }
+        )
+    }
 }
+
+@Composable
+private fun CreatePlaylistDialog(
+    onDismiss: () -> Unit,
+    onCreate: (String) -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        CreatePlaylistDialogContent(
+            onDismiss = onDismiss,
+            onCreate = onCreate
+        )
+    }
+}
+
+@Composable
+internal fun CreatePlaylistDialogContent(
+    onDismiss: () -> Unit,
+    onCreate: (String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    Surface(
+        shape = CardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = stringResource(UiR.string.history_new_playlist),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            OutlinedTextField(
+                value = name,
+                onValueChange = { if (it.length <= 60) name = it },
+                singleLine = true,
+                placeholder = { Text(stringResource(UiR.string.history_playlist_name_hint)) },
+                shape = ChipShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(UiR.string.common_cancel))
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                TextButton(
+                    onClick = { onCreate(name.trim()) },
+                    enabled = name.isNotBlank()
+                ) {
+                    Text(stringResource(UiR.string.history_create), fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddToPlaylistDialog(
+    playlists: List<UserPlaylist>,
+    onDismiss: () -> Unit,
+    onSelectPlaylist: (String) -> Unit,
+    onRequestNewPlaylist: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = CardShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        title = {
+            Text(
+                text = stringResource(UiR.string.history_add_to_playlist),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            if (playlists.isEmpty()) {
+                Text(
+                    text = stringResource(UiR.string.history_no_playlists),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    playlists.forEach { playlist ->
+                        Surface(
+                            shape = ChipShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectPlaylist(playlist.id) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = playlist.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${playlist.itemCount}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onRequestNewPlaylist) {
+                Text(stringResource(UiR.string.history_new_playlist), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(UiR.string.common_cancel))
+            }
+        }
+    )
+}
+
+internal fun inferMediaCategory(task: DownloadTask): HistoryMediaTypeFilter {
+    val mime = task.mimeType?.lowercase(Locale.ROOT).orEmpty()
+    when {
+        mime.startsWith("video/") -> return HistoryMediaTypeFilter.VIDEO
+        mime.startsWith("audio/") -> return HistoryMediaTypeFilter.AUDIO
+        mime.startsWith("image/") -> return HistoryMediaTypeFilter.IMAGE
+    }
+    val ext = task.selectedFormat?.lowercase(Locale.ROOT)?.trim()?.takeIf { it.isNotBlank() }
+        ?: task.filePath?.takeUnless { it.startsWith("content://") }?.let { File(it).extension.lowercase(Locale.ROOT) }
+    when (ext) {
+        "mp4", "mpeg-4", "webm", "mkv", "mov" -> return HistoryMediaTypeFilter.VIDEO
+        "m4a", "mp3", "aac", "ogg", "opus", "wav" -> return HistoryMediaTypeFilter.AUDIO
+        "jpg", "jpeg", "png", "webp", "gif" -> return HistoryMediaTypeFilter.IMAGE
+    }
+    val path = task.filePath.orEmpty()
+    return when {
+        "/video/" in path -> HistoryMediaTypeFilter.VIDEO
+        "/audio/" in path -> HistoryMediaTypeFilter.AUDIO
+        "/images/" in path -> HistoryMediaTypeFilter.IMAGE
+        else -> HistoryMediaTypeFilter.VIDEO
+    }
+}
+
+private fun isLocalVideoTask(task: DownloadTask): Boolean {
+    val path = task.filePath?.takeIf { it.isNotBlank() } ?: return false
+    if (path.startsWith("https://", ignoreCase = true)) return false
+    return inferMediaCategory(task) == HistoryMediaTypeFilter.VIDEO
+}
+
+private fun toMediaUri(rawPath: String): Uri =
+    if (rawPath.startsWith("content://") || rawPath.startsWith("file://")) {
+        Uri.parse(rawPath)
+    } else {
+        Uri.fromFile(File(rawPath))
+    }
 
 private fun formatStorageBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 MB"
@@ -644,6 +1342,33 @@ private fun shareMedia(context: Context, task: DownloadTask) {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = resolveMediaMimeType(context, uri, task)
             putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Share media"))
+    } catch (_: Exception) {}
+}
+
+private fun shareMultipleMedia(context: Context, tasks: List<DownloadTask>) {
+    if (tasks.size == 1) {
+        shareMedia(context, tasks.first())
+        return
+    }
+    val uris = ArrayList<Uri>()
+    tasks.forEach { task ->
+        val path = task.filePath?.takeIf { it.isNotBlank() } ?: return@forEach
+        runCatching {
+            if (path.startsWith("content://")) {
+                Uri.parse(path)
+            } else {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(path))
+            }
+        }.getOrNull()?.let(uris::add)
+    }
+    if (uris.isEmpty()) return
+    try {
+        val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "*/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(shareIntent, "Share media"))

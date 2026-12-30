@@ -7,6 +7,7 @@ import com.mediasaver.core.model.PlatformId
 import com.mediasaver.core.model.SearchFilter
 import com.mediasaver.core.model.SearchResultItem
 import com.mediasaver.core.model.StreamInfo
+import com.mediasaver.core.model.SubtitleTrack
 
 /**
  * One-shot request to start online streaming preview inside the shared in-app player.
@@ -16,7 +17,8 @@ data class OnlinePlaybackRequest(
     val isVideo: Boolean,
     val companionAudioUrl: String? = null,
     val availableStreams: List<StreamInfo> = emptyList(),
-    val activeStream: StreamInfo? = null
+    val activeStream: StreamInfo? = null,
+    val availableSubtitles: List<SubtitleTrack> = emptyList()
 )
 
 /**

@@ -38,6 +38,10 @@ class UpdateSettingsUseCase @Inject constructor(
         settingsRepository.updateLanguageCode(languageCode)
     }
 
+    suspend fun updateNightSchedule(enabled: Boolean, startHour: Int, endHour: Int) {
+        settingsRepository.updateNightSchedule(enabled, startHour.mod(24), endHour.mod(24))
+    }
+
     suspend fun resetToDefaults() {
         settingsRepository.resetToDefaults()
     }

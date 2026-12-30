@@ -2,18 +2,23 @@ package com.mediasaver.feature.download
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mediasaver.core.common.ScheduleWindow
 import com.mediasaver.core.domain.usecase.CancelAllDownloadsUseCase
 import com.mediasaver.core.domain.usecase.CancelDownloadUseCase
 import com.mediasaver.core.domain.usecase.DeleteDownloadUseCase
 import com.mediasaver.core.domain.usecase.GetDownloadProgressUseCase
 import com.mediasaver.core.domain.usecase.GetQueueDownloadsUseCase
+import com.mediasaver.core.domain.usecase.GetSettingsUseCase
 import com.mediasaver.core.domain.usecase.PauseAllDownloadsUseCase
 import com.mediasaver.core.domain.usecase.PauseDownloadUseCase
 import com.mediasaver.core.domain.usecase.ResumeAllDownloadsUseCase
 import com.mediasaver.core.domain.usecase.ResumeDownloadUseCase
 import com.mediasaver.core.domain.usecase.RetryAllFailedDownloadsUseCase
 import com.mediasaver.core.domain.usecase.RetryDownloadUseCase
+import com.mediasaver.core.domain.usecase.StartScheduledDownloadsNowUseCase
+import com.mediasaver.core.model.DownloadStatus
 import com.mediasaver.core.model.error.AppError
+import java.util.Calendar
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -36,7 +41,9 @@ class DownloadViewModel @Inject constructor(
     private val pauseAllDownloadsUseCase: PauseAllDownloadsUseCase,
     private val resumeAllDownloadsUseCase: ResumeAllDownloadsUseCase,
     private val cancelAllDownloadsUseCase: CancelAllDownloadsUseCase,
-    private val retryAllFailedDownloadsUseCase: RetryAllFailedDownloadsUseCase
+    private val retryAllFailedDownloadsUseCase: RetryAllFailedDownloadsUseCase,
+    private val getSettingsUseCase: GetSettingsUseCase,
+    private val startScheduledDownloadsNowUseCase: StartScheduledDownloadsNowUseCase
 ) : ViewModel() {
 
     private val _liveProgress = MutableStateFlow<Map<String, com.mediasaver.core.model.DownloadProgressInfo>>(emptyMap())
@@ -45,13 +52,26 @@ class DownloadViewModel @Inject constructor(
     val uiState: StateFlow<DownloadUiState> = combine(
         getQueueDownloadsUseCase(),
         _liveProgress,
-        _userMessage
-    ) { queueTasks, progressMap, message ->
+        _userMessage,
+        getSettingsUseCase()
+    ) { queueTasks, progressMap, message, settings ->
+        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val waitingForSchedule = settings.nightScheduleEnabled &&
+            !ScheduleWindow.isInsideScheduleWindow(
+                nowHour = currentHour,
+                startHour = settings.nightStartHour,
+                endHour = settings.nightEndHour
+            ) &&
+            queueTasks.any { it.status == DownloadStatus.QUEUED }
         DownloadUiState(
             activeTasks = queueTasks,
             liveProgressMap = progressMap,
             isLoading = false,
-            userMessage = message
+            userMessage = message,
+            nightScheduleEnabled = settings.nightScheduleEnabled,
+            nightStartHour = settings.nightStartHour,
+            nightEndHour = settings.nightEndHour,
+            isWaitingForNightSchedule = waitingForSchedule
         )
     }.stateIn(
         scope = viewModelScope,
@@ -102,6 +122,9 @@ class DownloadViewModel @Inject constructor(
 
     fun retryAllFailed() =
         runQueueAction("Retrying failed downloads", "retry failed downloads") { retryAllFailedDownloadsUseCase() }
+
+    fun startScheduledNow() =
+        runQueueAction("Starting queued downloads", "start scheduled downloads") { startScheduledDownloadsNowUseCase() }
 
     fun cancelDownload(downloadId: String) =
         runQueueAction("Download cancelled", "cancel download") { cancelDownloadUseCase(downloadId) }

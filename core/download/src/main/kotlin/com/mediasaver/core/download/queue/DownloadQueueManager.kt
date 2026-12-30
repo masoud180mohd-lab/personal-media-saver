@@ -3,6 +3,12 @@ package com.mediasaver.core.download.queue
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.mediasaver.core.common.ScheduleWindow
 import com.mediasaver.core.database.dao.DownloadDao
 import com.mediasaver.core.database.dao.StreamOptionDao
 import com.mediasaver.core.database.entity.DownloadEntity
@@ -12,6 +18,7 @@ import com.mediasaver.core.download.retry.RetryPolicy
 import com.mediasaver.core.download.service.DownloadService
 import com.mediasaver.core.download.worker.DownloadProgress
 import com.mediasaver.core.download.worker.DownloadWorker
+import com.mediasaver.core.download.worker.ScheduledDownloadWorker
 import com.mediasaver.core.model.AudioMetadata
 import com.mediasaver.core.model.DownloadStatus
 import com.mediasaver.core.model.DownloadTask
@@ -31,7 +38,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -49,7 +58,8 @@ class DownloadQueueManager(
     private val tempFileManager: TempFileManager,
     private val retryPolicy: RetryPolicy,
     private val settingsRepository: SettingsRepository? = null,
-    private val isWifiConnectedProvider: () -> Boolean = { isWifiOrUnmeteredConnected(context) }
+    private val isWifiConnectedProvider: () -> Boolean = { isWifiOrUnmeteredConnected(context) },
+    private val nowCalendarProvider: () -> Calendar = { Calendar.getInstance() }
 ) {
     @Inject
     constructor(
@@ -84,6 +94,18 @@ class DownloadQueueManager(
     @Volatile
     var maxDownloadSizeMb: Int = 2048
 
+    @Volatile
+    var nightScheduleEnabled: Boolean = false
+
+    @Volatile
+    var nightStartHour: Int = 0
+
+    @Volatile
+    var nightEndHour: Int = 6
+
+    @Volatile
+    private var manualScheduleOverride: Boolean = false
+
     private var recovered = false
     private val duplicates = com.mediasaver.core.download.duplicate.DuplicateDetector(downloadDao)
 
@@ -93,10 +115,21 @@ class DownloadQueueManager(
                 repo.settings.collect { appSettings ->
                     val previousLimit = maxConcurrentDownloads
                     val previousWifiOnly = wifiOnlyDownload
+                    val previousNight = nightScheduleEnabled
                     maxConcurrentDownloads = appSettings.maxConcurrentDownloads.coerceIn(1, 5)
                     wifiOnlyDownload = appSettings.wifiOnlyDownload
                     maxDownloadSizeMb = appSettings.maxDownloadSizeMb.coerceIn(50, 2048)
-                    if (maxConcurrentDownloads > previousLimit || (previousWifiOnly && !wifiOnlyDownload)) {
+                    nightScheduleEnabled = appSettings.nightScheduleEnabled
+                    nightStartHour = appSettings.nightStartHour.mod(24)
+                    nightEndHour = appSettings.nightEndHour.mod(24)
+                    if (!nightScheduleEnabled) {
+                        manualScheduleOverride = false
+                        cancelScheduledWork()
+                    }
+                    if (maxConcurrentDownloads > previousLimit ||
+                        (previousWifiOnly && !wifiOnlyDownload) ||
+                        (previousNight && !nightScheduleEnabled)
+                    ) {
                         processNextInQueue()
                     }
                 }
@@ -109,6 +142,80 @@ class DownloadQueueManager(
         maxConcurrentDownloads = current.maxConcurrentDownloads.coerceIn(1, 5)
         wifiOnlyDownload = current.wifiOnlyDownload
         maxDownloadSizeMb = current.maxDownloadSizeMb.coerceIn(50, 2048)
+        nightScheduleEnabled = current.nightScheduleEnabled
+        nightStartHour = current.nightStartHour.mod(24)
+        nightEndHour = current.nightEndHour.mod(24)
+    }
+
+    private fun isDeferredBySchedule(): Boolean {
+        if (!nightScheduleEnabled || manualScheduleOverride) return false
+        val cal = nowCalendarProvider()
+        return !ScheduleWindow.isInsideScheduleWindow(
+            nowHour = cal.get(Calendar.HOUR_OF_DAY),
+            startHour = nightStartHour,
+            endHour = nightEndHour
+        )
+    }
+
+    private fun scheduleNightWorkIfNeeded() {
+        val cal = nowCalendarProvider()
+        val delayMs = ScheduleWindow.millisUntilWindowStart(
+            nowHour = cal.get(Calendar.HOUR_OF_DAY),
+            nowMinute = cal.get(Calendar.MINUTE),
+            nowSecond = cal.get(Calendar.SECOND),
+            startHour = nightStartHour,
+            endHour = nightEndHour
+        )
+        runCatching {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(if (wifiOnlyDownload) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                .build()
+            val request = OneTimeWorkRequestBuilder<ScheduledDownloadWorker>()
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                .setConstraints(constraints)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                ScheduledDownloadWorker.UNIQUE_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        }
+    }
+
+    private fun cancelScheduledWork() {
+        runCatching {
+            WorkManager.getInstance(context).cancelUniqueWork(ScheduledDownloadWorker.UNIQUE_WORK_NAME)
+        }
+    }
+
+    suspend fun startScheduledNow() {
+        manualScheduleOverride = true
+        cancelScheduledWork()
+        performStartupRecovery()
+        DownloadService.start(context)
+        processNextInQueue()
+    }
+
+    suspend fun onScheduledWindowTriggered() {
+        syncSettingsIfAvailable()
+        manualScheduleOverride = false
+        if (isDeferredBySchedule()) {
+            scheduleNightWorkIfNeeded()
+            return
+        }
+        performStartupRecovery()
+        DownloadService.start(context)
+        processNextInQueue()
+    }
+
+    suspend fun awaitScheduledBatch() {
+        delay(250L)
+        while (!isDeferredBySchedule()) {
+            val snapshot = activeJobs.values.toList()
+            if (snapshot.isEmpty()) break
+            snapshot.forEach { it.join() }
+            delay(150L)
+        }
     }
 
     private suspend fun ensureNetworkAllowed() {
@@ -193,6 +300,10 @@ class DownloadQueueManager(
             streamOptionDao.enqueue(entity, streamEntities)
         }
 
+        if (isDeferredBySchedule()) {
+            scheduleNightWorkIfNeeded()
+            return
+        }
         DownloadService.start(context)
         processNextInQueue()
     }
@@ -217,11 +328,17 @@ class DownloadQueueManager(
     suspend fun resume(downloadId: String) {
         ensureNetworkAllowed()
         performStartupRecovery()
-        queueMutex.withLock {
-            val task = downloadDao.getById(downloadId) ?: return
-            if (task.status != DownloadStatus.PAUSED.name) return
+        val queued = queueMutex.withLock {
+            val task = downloadDao.getById(downloadId) ?: return@withLock false
+            if (task.status != DownloadStatus.PAUSED.name) return@withLock false
             downloadWorker.clearPauseRequest(downloadId)
             downloadDao.updateStatus(downloadId, DownloadStatus.QUEUED.name)
+            true
+        }
+        if (!queued) return
+        if (isDeferredBySchedule()) {
+            scheduleNightWorkIfNeeded()
+            return
         }
         DownloadService.start(context)
         processNextInQueue()
@@ -260,6 +377,10 @@ class DownloadQueueManager(
             true
         }
         if (hasResumed) {
+            if (isDeferredBySchedule()) {
+                scheduleNightWorkIfNeeded()
+                return
+            }
             DownloadService.start(context)
             processNextInQueue()
         }
@@ -282,6 +403,10 @@ class DownloadQueueManager(
             true
         }
         if (hasRetried) {
+            if (isDeferredBySchedule()) {
+                scheduleNightWorkIfNeeded()
+                return
+            }
             DownloadService.start(context)
             processNextInQueue()
         }
@@ -338,6 +463,10 @@ class DownloadQueueManager(
             downloadDao.updateRetryCount(downloadId, 0)
             downloadDao.updateStatus(downloadId, DownloadStatus.QUEUED.name)
         }
+        if (isDeferredBySchedule()) {
+            scheduleNightWorkIfNeeded()
+            return
+        }
         DownloadService.start(context)
         processNextInQueue()
     }
@@ -358,6 +487,7 @@ class DownloadQueueManager(
      * and sweeping orphaned temporary disk files.
      */
     suspend fun performStartupRecovery() {
+        syncSettingsIfAvailable()
         val hasActive = queueMutex.withLock {
             if (recovered) return
             val active = downloadDao.findActiveDownloads()
@@ -372,9 +502,14 @@ class DownloadQueueManager(
             val protected = activeAfter.mapTo(mutableSetOf()) { it.id } + pausedIds + activeJobs.keys
             tempFileManager.cleanOrphanedTempFiles(protected)
             val shouldRunService = activeAfter.isNotEmpty() || activeJobs.isNotEmpty()
-            if (shouldRunService) DownloadService.start(context)
+            val deferred = isDeferredBySchedule()
+            if (shouldRunService && !deferred) {
+                DownloadService.start(context)
+            } else if (shouldRunService && deferred) {
+                scheduleNightWorkIfNeeded()
+            }
             recovered = true
-            shouldRunService
+            shouldRunService && !deferred
         }
         if (hasActive) processNextInQueue()
     }
@@ -387,6 +522,10 @@ class DownloadQueueManager(
             queueMutex.withLock {
                 if (!recovered) return@withLock
                 if (wifiOnlyDownload && !isWifiConnectedProvider()) return@withLock
+                if (isDeferredBySchedule()) {
+                    scheduleNightWorkIfNeeded()
+                    return@withLock
+                }
                 val currentRunning = activeJobs.size
                 if (currentRunning >= maxConcurrentDownloads) return@withLock
 
@@ -523,7 +662,8 @@ class DownloadQueueManager(
             artist = meta.artist,
             album = meta.album,
             trackNumber = meta.trackNumber,
-            totalTracks = meta.totalTracks
+            totalTracks = meta.totalTracks,
+            isFavorite = isFavorite
         )
     }
 
@@ -556,7 +696,8 @@ class DownloadQueueManager(
             updatedAt = updatedAt,
             completedAt = completedAt,
             durationSeconds = durationSeconds,
-            errorMessage = errorMessage
+            errorMessage = errorMessage,
+            isFavorite = isFavorite
         )
     }
 

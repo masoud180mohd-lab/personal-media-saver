@@ -41,5 +41,7 @@ interface SettingsRepository {
 
     suspend fun updateLanguageCode(languageCode: String)
 
+    suspend fun updateNightSchedule(enabled: Boolean, startHour: Int, endHour: Int) {}
+
     suspend fun resetToDefaults()
 }

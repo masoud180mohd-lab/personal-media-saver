@@ -134,7 +134,14 @@ class DownloadService : Service() {
     companion object {
         fun start(context: Context) {
             val intent = Intent(context, DownloadService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: IllegalStateException) {
+                // On Android 12–15, starting a foreground service from the background can throw
+                // ForegroundServiceStartNotAllowedException (subclass of IllegalStateException).
+            } catch (_: SecurityException) {
+                // Guard against restricted service launch environments.
+            }
         }
 
         fun stop(context: Context) {

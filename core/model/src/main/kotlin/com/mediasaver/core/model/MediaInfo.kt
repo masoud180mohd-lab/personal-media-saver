@@ -25,7 +25,8 @@ data class MediaInfo(
     val durationSeconds: Int? = null,
     val sourceUrl: String,
     val playlistItems: List<PlaylistItem> = emptyList(),
-    val totalPlaylistCount: Int? = null
+    val totalPlaylistCount: Int? = null,
+    val subtitles: List<SubtitleTrack> = emptyList()
 ) {
     val isPlaylist: Boolean
         get() = playlistItems.isNotEmpty()
